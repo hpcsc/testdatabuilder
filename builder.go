@@ -2,16 +2,18 @@ package testdatabuilder
 
 import (
 	"github.com/brianvoe/gofakeit/v6"
+	"github.com/hpcsc/testdatabuilder/field"
+
 	"math/rand"
 	"reflect"
 	"time"
 )
 
 func New[T any]() *Builder[T] {
-	collector := newFieldMetadataCollector[T]()
+	collector := field.NewMetadataCollector[T]()
 	return &Builder[T]{
 		metadataCollector:    collector,
-		fieldsMetadata:       collector.collect(),
+		fieldsMetadata:       collector.Collect(),
 		fieldValueGenerators: make(map[string]func() string, 0),
 		minSliceElements:     1,
 		maxSliceElements:     5,
@@ -19,8 +21,8 @@ func New[T any]() *Builder[T] {
 }
 
 type Builder[T any] struct {
-	fieldsMetadata       []fieldMetadata
-	metadataCollector    *fieldMetadataCollector[T]
+	fieldsMetadata       []field.Metadata
+	metadataCollector    *field.MetadataCollector[T]
 	fieldValueGenerators map[string]func() string
 	eager                bool
 	minSliceElements     int
@@ -44,30 +46,30 @@ func (b *Builder[T]) StringField(fieldName string, valueGenerator func() string)
 	return b
 }
 
-func (b *Builder[T]) setStructFields(valueToBeSet reflect.Value, valueMetadata []fieldMetadata) {
+func (b *Builder[T]) setStructFields(valueToBeSet reflect.Value, valueMetadata []field.Metadata) {
 	for _, m := range valueMetadata {
-		outputFieldValue := valueToBeSet.FieldByName(m.name)
+		outputFieldValue := valueToBeSet.FieldByName(m.Name)
 		b.setField(outputFieldValue, m)
 	}
 }
 
-func (b *Builder[T]) setField(fieldValue reflect.Value, metadata fieldMetadata) {
-	switch metadata.reflectType.Kind() {
+func (b *Builder[T]) setField(fieldValue reflect.Value, metadata field.Metadata) {
+	switch metadata.ReflectType.Kind() {
 	case reflect.String:
-		//fieldValue.SetString(gofakeit.LoremIpsumWord())
+		// fieldValue.SetString(gofakeit.LoremIpsumWord())
 		fieldValue.Set(reflect.ValueOf(gofakeit.LoremIpsumWord()))
 	case reflect.Int:
 		fieldValue.SetInt(gofakeit.Int64())
 	case reflect.Struct:
-		if metadata.reflectType.ConvertibleTo(reflect.TypeOf(time.Time{})) {
+		if metadata.ReflectType.ConvertibleTo(reflect.TypeOf(time.Time{})) {
 			fieldValue.Set(reflect.ValueOf(gofakeit.Date()))
 		} else if b.eager {
-			nested := reflect.New(metadata.reflectType).Elem()
-			b.setStructFields(nested, metadata.subFields)
+			nested := reflect.New(metadata.ReflectType).Elem()
+			b.setStructFields(nested, metadata.SubFields)
 			fieldValue.Set(nested)
 		}
 	case reflect.Slice:
-		elementTyp := metadata.reflectType.Elem()
+		elementTyp := metadata.ReflectType.Elem()
 		elements := reflect.MakeSlice(reflect.SliceOf(elementTyp), 0, 1)
 
 		noOfElements := b.minSliceElements + rand.Intn(b.maxSliceElements-b.minSliceElements)
@@ -75,13 +77,13 @@ func (b *Builder[T]) setField(fieldValue reflect.Value, metadata fieldMetadata) 
 			if b.eager {
 				for i := 0; i < noOfElements; i++ {
 					element := reflect.New(elementTyp).Elem()
-					b.setStructFields(element, metadata.subFields)
+					b.setStructFields(element, metadata.SubFields)
 					elements = reflect.Append(elements, element)
 				}
 			}
 		} else {
 			element := reflect.New(elementTyp).Elem()
-			b.setField(element, metadata.subFields[0])
+			b.setField(element, metadata.SubFields[0])
 			elements = reflect.Append(elements, element)
 		}
 
@@ -89,12 +91,12 @@ func (b *Builder[T]) setField(fieldValue reflect.Value, metadata fieldMetadata) 
 	}
 }
 
-func (b *Builder[T]) newSliceElement(elementTyp reflect.Type, metadata fieldMetadata) reflect.Value {
+func (b *Builder[T]) newSliceElement(elementTyp reflect.Type, metadata field.Metadata) reflect.Value {
 	element := reflect.New(elementTyp).Elem()
 	if elementTyp.Kind() == reflect.Struct {
-		b.setStructFields(element, metadata.subFields)
+		b.setStructFields(element, metadata.SubFields)
 	} else {
-		b.setField(element, metadata.subFields[0])
+		b.setField(element, metadata.SubFields[0])
 	}
 	return element
 }

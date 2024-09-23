@@ -1,52 +1,52 @@
-package testdatabuilder
+package field
 
 import (
 	"reflect"
 )
 
-type fieldMetadata struct {
-	name        string
-	reflectType reflect.Type
+type Metadata struct {
+	Name        string
+	ReflectType reflect.Type
 
-	subFields []fieldMetadata
+	SubFields []Metadata
 }
 
-func newFieldMetadataCollector[T any]() *fieldMetadataCollector[T] {
-	return &fieldMetadataCollector[T]{}
+func NewMetadataCollector[T any]() *MetadataCollector[T] {
+	return &MetadataCollector[T]{}
 }
 
-type fieldMetadataCollector[T any] struct{}
+type MetadataCollector[T any] struct{}
 
-func (f *fieldMetadataCollector[T]) collect() []fieldMetadata {
+func (f *MetadataCollector[T]) Collect() []Metadata {
 	t := new(T)
 	return f.fieldsForStruct(t)
 }
 
-func (f *fieldMetadataCollector[T]) fieldsForStruct(input any) []fieldMetadata {
-	var fields []fieldMetadata
+func (f *MetadataCollector[T]) fieldsForStruct(input any) []Metadata {
+	var fields []Metadata
 	typ, value := reflectTypeAndValue(input)
 
 	for i := 0; i < value.NumField(); i++ {
 		fieldTyp := typ.Field(i)
 		fieldValue := value.Field(i)
 		if fieldValue.CanSet() {
-			m := fieldMetadata{
-				name:        fieldTyp.Name,
-				reflectType: fieldTyp.Type,
+			m := Metadata{
+				Name:        fieldTyp.Name,
+				ReflectType: fieldTyp.Type,
 			}
 
 			switch fieldTyp.Type.Kind() {
 			case reflect.Struct:
 				emptyField := reflect.New(fieldTyp.Type).Interface()
-				m.subFields = f.fieldsForStruct(emptyField)
+				m.SubFields = f.fieldsForStruct(emptyField)
 			case reflect.Slice:
 				elementTyp := fieldTyp.Type.Elem()
 				if elementTyp.Kind() == reflect.Struct {
 					emptyField := reflect.New(elementTyp).Interface()
-					m.subFields = f.fieldsForStruct(emptyField)
+					m.SubFields = f.fieldsForStruct(emptyField)
 				} else {
-					m.subFields = append(m.subFields, fieldMetadata{
-						reflectType: elementTyp,
+					m.SubFields = append(m.SubFields, Metadata{
+						ReflectType: elementTyp,
 					})
 				}
 			}
