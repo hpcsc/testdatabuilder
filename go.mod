@@ -1,6 +1,6 @@
 module github.com/hpcsc/testdatabuilder
 
-go 1.21
+go 1.22.3
 
 require (
 	github.com/brianvoe/gofakeit/v6 v6.24.0
