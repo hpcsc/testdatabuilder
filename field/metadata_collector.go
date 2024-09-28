@@ -5,8 +5,9 @@ import (
 )
 
 type Metadata struct {
-	Name        string
-	ReflectType reflect.Type
+	Name           string
+	ReflectType    reflect.Type
+	ValueGenerator func() any
 
 	SubFields []Metadata
 }
@@ -27,28 +28,31 @@ func (f *MetadataCollector[T]) fieldsForStruct(input any) []Metadata {
 	typ, value := reflectTypeAndValue(input)
 
 	for i := 0; i < value.NumField(); i++ {
-		fieldTyp := typ.Field(i)
 		fieldValue := value.Field(i)
-		if fieldValue.CanSet() {
-			m := Metadata{
-				Name:        fieldTyp.Name,
-				ReflectType: fieldTyp.Type,
-			}
+		if !fieldValue.CanSet() {
+			continue
+		}
 
-			switch fieldTyp.Type.Kind() {
-			case reflect.Struct:
-				emptyField := reflect.New(fieldTyp.Type).Interface()
+		fieldTyp := typ.Field(i)
+
+		m := Metadata{
+			Name:        fieldTyp.Name,
+			ReflectType: fieldTyp.Type,
+		}
+
+		switch fieldTyp.Type.Kind() {
+		case reflect.Struct:
+			emptyField := reflect.New(fieldTyp.Type).Interface()
+			m.SubFields = f.fieldsForStruct(emptyField)
+		case reflect.Slice:
+			elementTyp := fieldTyp.Type.Elem()
+			if elementTyp.Kind() == reflect.Struct {
+				emptyField := reflect.New(elementTyp).Interface()
 				m.SubFields = f.fieldsForStruct(emptyField)
-			case reflect.Slice:
-				elementTyp := fieldTyp.Type.Elem()
-				if elementTyp.Kind() == reflect.Struct {
-					emptyField := reflect.New(elementTyp).Interface()
-					m.SubFields = f.fieldsForStruct(emptyField)
-				} else {
-					m.SubFields = append(m.SubFields, Metadata{
-						ReflectType: elementTyp,
-					})
-				}
+			} else {
+				m.SubFields = append(m.SubFields, Metadata{
+					ReflectType: elementTyp,
+				})
 			}
 
 			fields = append(fields, m)
