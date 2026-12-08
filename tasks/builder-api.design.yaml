@@ -1,0 +1,78 @@
+design: planned
+types:
+  - name: Builder
+    package: .
+    change: new
+    does: holds the changes, type rules and element count that build values of one type T
+    owns:
+      - a builder never changes after it is made; each method returns a new builder
+      - Build fills a zero T, then runs the changes of the builder in call order, then the changes given to Build
+      - a later type rule for the same type replaces the earlier one
+      - OneOf needs one value or more, and ElementCount needs 0 <= min <= max; both are checked at the call
+    fields: [changes, typeRules, minElements, maxElements]
+    methods: [Set, SetFunc, SetZero, With, Use, UseFunc, OneOf, ElementCount, Build, BuildMany]
+  - name: fieldPath
+    package: .
+    change: new
+    does: names one field inside a type, checked against that type when the test calls Set, SetFunc or SetZero
+    owns:
+      - the path syntax of field names, promoted names, an index on a slice or array, and a key on a map with string-kind keys
+      - the panic messages for a wrong path and for a wrong value
+      - the values a field accepts - assignable, the same basic kind, or a number that fits exactly
+      - at Build, a nil pointer, a short slice or a missing map key on the path gets a filled value
+    fields: [text, steps, fieldType]
+    methods: [convert, set]
+  - name: seeds
+    package: .
+    change: new
+    does: keeps the faker of each running test, made from the seed of that test
+    owns:
+      - one faker for each testing.TB; each subtest has its own
+      - TESTDATABUILDER_SEED replaces the picked seed, and a picked seed is never 0
+      - a failed test logs its seed and records it with t.Attr; a test that passes logs nothing
+    fields: [fakers]
+    methods: [fakerFor]
+  - name: Walker
+    package: internal/fill
+    change: new
+    does: fills every settable part of a value with the value of a type rule or the default for its kind
+    owns:
+      - the default values table
+      - a type rule comes before the default
+      - a struct type is filled at most twice along one chain of nested values
+      - a slice or map gets MinElements to MaxElements elements
+    fields: [Faker, TypeRules, MinElements, MaxElements]
+    methods: [Fill]
+functions:
+  - New[T any]() *Builder[T]
+  - Build[T any](t testing.TB, changes ...func(*T)) T
+words:
+  - concept: the value that holds the rules to build values of one type
+    word: builder
+    not: [factory, fixture, generator]
+  - concept: a string that names one field, from the top of T
+    word: field path
+    not: [selector, accessor, field name, key]
+  - concept: a step that sets fields on a value - Set, SetFunc, SetZero and With
+    word: change
+    not: [override, mutation, modifier, option]
+  - concept: a call to Use, UseFunc or OneOf that sets every value of one Go type
+    word: type rule
+    not: [registry, override, customization, generator]
+  - concept: the number that starts the random sequence of one test
+    word: seed
+    not: [salt]
+  - concept: the gofakeit value that makes random values
+    word: faker
+    not: [generator, randomizer, rng]
+  - concept: the walk that gives every field a type rule value or a default
+    word: fill
+    not: [populate, hydrate, randomize, generate]
+  - concept: the value a field of one kind gets when no type rule names its type
+    word: default
+    not: [fallback]
+  - concept: how many elements the fill gives a slice or a map
+    word: element count
+    not: [size, length]
+dependencies:
+  - . -> internal/fill
