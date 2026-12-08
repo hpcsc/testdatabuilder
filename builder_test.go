@@ -4,18 +4,24 @@ package testdatabuilder_test
 
 import (
 	"cmp"
+	"fmt"
 	"math"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 	"unsafe"
 
+	"github.com/brianvoe/gofakeit/v7"
 	tdb "github.com/hpcsc/testdatabuilder"
 	"github.com/stretchr/testify/require"
 )
 
 type status string
+
+type flag bool
 
 type region struct {
 	Name string
@@ -63,6 +69,7 @@ type scalars struct {
 	Float32  float32
 	Float64  float64
 	Bool     bool
+	Flag     flag
 	Time     time.Time
 	Duration time.Duration
 }
@@ -73,21 +80,24 @@ type item struct {
 }
 
 type containers struct {
-	Item         *item
-	Count        *int
-	Items        []item
-	ItemPointers []*item
-	Words        []string
-	ItemsBySKU   map[string]item
-	CountsByName map[string][]int
-	Pair         [2]item
-	Grid         [2][3]int
-	Any          any
-	Callback     func()
-	Events       chan int
-	Complex64    complex64
-	Complex128   complex128
-	Raw          unsafe.Pointer
+	Item           *item
+	Deep           **item
+	Count          *int
+	Backlog        *[]item
+	Items          []item
+	ItemPointers   []*item
+	Words          []string
+	ItemsBySKU     map[string]item
+	CountsByName   map[string][]int
+	QuantitiesByID map[int]int
+	Pair           [2]item
+	Grid           [2][3]int
+	Any            any
+	Callback       func()
+	Events         chan int
+	Complex64      complex64
+	Complex128     complex128
+	Raw            unsafe.Pointer
 }
 
 type flags struct {
@@ -127,6 +137,42 @@ type person struct {
 type company struct {
 	Name  string
 	Owner *person
+}
+
+type employee struct {
+	*Audit
+	Name string
+}
+
+type secret struct {
+	Code string
+}
+
+type locker struct {
+	*secret
+	Name string
+}
+
+type safe struct {
+	locker
+}
+
+type badge struct {
+	Number string
+}
+
+type visitor struct {
+	badge
+	Name string
+}
+
+type fatalRecorder struct {
+	testing.TB
+	failure string
+}
+
+func (r *fatalRecorder) Fatal(args ...any) {
+	r.failure = fmt.Sprint(args...)
 }
 
 func TestBuilder(t *testing.T) {
@@ -517,6 +563,634 @@ func TestBuilder(t *testing.T) {
 
 		t.Run("returns no values for a count of zero", func(t *testing.T) {
 			require.Empty(t, tdb.New[user]().BuildMany(t, 0))
+		})
+	})
+
+	t.Run("set", func(t *testing.T) {
+		t.Run("sets a field of the value and keeps the other fields filled", func(t *testing.T) {
+			value := tdb.New[user]().Set("Name", "Ada Lovelace").Build(t)
+
+			require.Equal(t, "Ada Lovelace", value.Name)
+			require.NotEmpty(t, value.Address.City)
+		})
+
+		t.Run("sets a field of an embedded struct by its promoted name", func(t *testing.T) {
+			value := tdb.New[user]().Set("CreatedBy", "Ada Lovelace").Build(t)
+
+			require.Equal(t, "Ada Lovelace", value.CreatedBy)
+		})
+
+		t.Run("sets a field of an unexported embedded struct by its promoted name", func(t *testing.T) {
+			value := tdb.New[visitor]().Set("Number", "42").Build(t)
+
+			require.Equal(t, "42", value.Number)
+		})
+
+		t.Run("sets a field of a nested struct", func(t *testing.T) {
+			value := tdb.New[user]().Set("Address.Region.Name", "New South Wales").Build(t)
+
+			require.Equal(t, "New South Wales", value.Address.Region.Name)
+			require.NotEmpty(t, value.Address.City)
+		})
+
+		t.Run("makes and fills a value for a nil pointer on the path, also below the 2-level limit", func(t *testing.T) {
+			value := tdb.New[chain]().Set("Next.Next.Name", "third").Build(t)
+
+			require.Equal(t, "third", value.Next.Next.Name)
+			require.NotEmpty(t, value.Next.Next.Next.Name)
+		})
+
+		t.Run("makes and fills a value for a nil embedded pointer that a promoted field goes through", func(t *testing.T) {
+			value := tdb.New[employee]().SetZero("Audit").Set("CreatedBy", "Ada Lovelace").Build(t)
+
+			require.Equal(t, "Ada Lovelace", value.CreatedBy)
+			require.False(t, value.UpdatedAt.IsZero())
+		})
+
+		t.Run("sets a field behind a pointer to a pointer", func(t *testing.T) {
+			value := tdb.New[containers]().Set("Deep.SKU", "deep").Build(t)
+
+			require.Equal(t, "deep", (*value.Deep).SKU)
+		})
+
+		t.Run("sets a field of an element behind a pointer to a slice", func(t *testing.T) {
+			value := tdb.New[containers]().Set("Backlog[0].SKU", "next").Build(t)
+
+			require.Equal(t, "next", (*value.Backlog)[0].SKU)
+		})
+
+		t.Run("sets a field of a slice element", func(t *testing.T) {
+			value := tdb.New[containers]().Set("Items[0].SKU", "sku-1").Build(t)
+
+			require.Equal(t, "sku-1", value.Items[0].SKU)
+		})
+
+		t.Run("adds filled elements to a slice that is too short and keeps the elements it had", func(t *testing.T) {
+			value := tdb.New[containers]().
+				With(func(c *containers) { c.Items = []item{{SKU: "first", Quantity: 7}} }).
+				Set("Items[2].SKU", "third").
+				Build(t)
+
+			require.Len(t, value.Items, 3)
+			require.Equal(t, item{SKU: "first", Quantity: 7}, value.Items[0])
+			require.NotEmpty(t, value.Items[1].SKU)
+			require.Equal(t, "third", value.Items[2].SKU)
+			requireBetween(t, value.Items[2].Quantity, 1, 1000)
+		})
+
+		t.Run("sets a field of an array element", func(t *testing.T) {
+			value := tdb.New[containers]().Set("Pair[1].SKU", "right").Build(t)
+
+			require.Equal(t, "right", value.Pair[1].SKU)
+			require.NotEmpty(t, value.Pair[0].SKU)
+		})
+
+		t.Run("sets an element after another index", func(t *testing.T) {
+			value := tdb.New[containers]().
+				Set("Grid[1][2]", 9000).
+				Set("CountsByName[team][5]", 7).
+				Build(t)
+
+			require.Equal(t, 9000, value.Grid[1][2])
+			require.Equal(t, 7, value.CountsByName["team"][5])
+		})
+
+		t.Run("adds a filled element for a missing map key and keeps the other fields of an element that was there", func(t *testing.T) {
+			value := tdb.New[containers]().
+				With(func(c *containers) { c.ItemsBySKU = map[string]item{"a": {SKU: "a", Quantity: 7}} }).
+				Set("ItemsBySKU[a].SKU", "renamed").
+				Set("ItemsBySKU[b].SKU", "b").
+				Build(t)
+
+			require.Len(t, value.ItemsBySKU, 2)
+			require.Equal(t, item{SKU: "renamed", Quantity: 7}, value.ItemsBySKU["a"])
+			require.Equal(t, "b", value.ItemsBySKU["b"].SKU)
+			requireBetween(t, value.ItemsBySKU["b"].Quantity, 1, 1000)
+		})
+
+		t.Run("makes a map for a key in a nil map", func(t *testing.T) {
+			value := tdb.New[containers]().SetZero("ItemsBySKU").Set("ItemsBySKU[a].SKU", "a").Build(t)
+
+			require.Len(t, value.ItemsBySKU, 1)
+			require.Equal(t, "a", value.ItemsBySKU["a"].SKU)
+		})
+
+		t.Run("converts a string to a field of a named string type", func(t *testing.T) {
+			value := tdb.New[user]().Set("Status", "suspended").Build(t)
+
+			require.Equal(t, status("suspended"), value.Status)
+		})
+
+		t.Run("converts a bool to a field of a named bool type", func(t *testing.T) {
+			on := tdb.New[scalars]().Set("Flag", true).Build(t)
+			off := tdb.New[scalars]().Set("Flag", false).Build(t)
+
+			require.Equal(t, flag(true), on.Flag)
+			require.Equal(t, flag(false), off.Flag)
+		})
+
+		t.Run("accepts a number at the limits of the field", func(t *testing.T) {
+			lowest := tdb.New[scalars]().Set("Int64", float64(math.MinInt64)).Build(t)
+			highest := tdb.New[scalars]().Set("Int64", uint64(math.MaxInt64)).Build(t)
+			zero := tdb.New[scalars]().Set("Uint32", 0).Set("Uintptr", 0.0).Build(t)
+
+			require.Equal(t, int64(math.MinInt64), lowest.Int64)
+			require.Equal(t, int64(math.MaxInt64), highest.Int64)
+			require.Equal(t, uint32(0), zero.Uint32)
+			require.Equal(t, uintptr(0), zero.Uintptr)
+		})
+
+		t.Run("accepts a number for any number field when the value fits", func(t *testing.T) {
+			value := tdb.New[scalars]().
+				Set("Int8", 127).
+				Set("Uint8", uint(200)).
+				Set("Uint", 7).
+				Set("Int64", uint(42)).
+				Set("Int", 2.0).
+				Set("Uint16", 3.0).
+				Set("Float64", 3).
+				Set("Float32", uint8(4)).
+				Build(t)
+
+			require.Equal(t, int8(127), value.Int8)
+			require.Equal(t, uint8(200), value.Uint8)
+			require.Equal(t, uint(7), value.Uint)
+			require.Equal(t, int64(42), value.Int64)
+			require.Equal(t, 2, value.Int)
+			require.Equal(t, uint16(3), value.Uint16)
+			require.Equal(t, 3.0, value.Float64)
+			require.Equal(t, float32(4), value.Float32)
+		})
+
+		t.Run("gives a float32 field the nearest float32 to any number in its range", func(t *testing.T) {
+			fromFloat := tdb.New[scalars]().Set("Float32", 9.99).Build(t)
+			fromInt := tdb.New[scalars]().Set("Float32", 16777217).Build(t)
+			fromUint := tdb.New[scalars]().Set("Float32", uint(16777217)).Build(t)
+
+			require.Equal(t, float32(9.99), fromFloat.Float32)
+			require.Equal(t, float32(16777216), fromInt.Float32)
+			require.Equal(t, float32(16777216), fromUint.Float32)
+		})
+
+		t.Run("accepts a whole value, the values from BuildMany and a typed nil pointer", func(t *testing.T) {
+			items := tdb.New[item]().BuildMany(t, 2)
+
+			value := tdb.New[containers]().
+				Set("Pair[0]", item{SKU: "left", Quantity: 1}).
+				Set("Items", items).
+				Set("Item", (*item)(nil)).
+				Build(t)
+
+			require.Equal(t, item{SKU: "left", Quantity: 1}, value.Pair[0])
+			require.Equal(t, items, value.Items)
+			require.Nil(t, value.Item)
+		})
+
+		t.Run("runs with the other changes in the order of the calls, before the changes given to Build", func(t *testing.T) {
+			value := tdb.New[user]().
+				Set("Name", "Ada Lovelace").
+				With(func(u *user) { u.Name = "Grace Hopper" }).
+				Set("Age", 40).
+				With(func(u *user) { u.Age = 36 }).
+				Set("Status", "active").
+				Build(t, func(u *user) { u.Status = "suspended" })
+
+			require.Equal(t, "Grace Hopper", value.Name)
+			require.Equal(t, 36, value.Age)
+			require.Equal(t, status("suspended"), value.Status)
+		})
+
+		t.Run("leaves the builder it was called on unchanged", func(t *testing.T) {
+			original := tdb.New[user]()
+
+			_ = original.Set("Name", "Ada Lovelace")
+
+			require.NotEqual(t, "Ada Lovelace", original.Build(t).Name)
+		})
+
+		t.Run("gives each value its own copy, so a later path does not change the builder it came from", func(t *testing.T) {
+			type references struct {
+				Items    []item
+				Item     *item
+				ByName   map[string]item
+				Pointers [2]*item
+			}
+
+			shared := tdb.New[references]().
+				Set("Items", []item{{SKU: "a", Quantity: 1}}).
+				Set("Item", &item{SKU: "a", Quantity: 1}).
+				Set("ByName", map[string]item{"a": {SKU: "a", Quantity: 1}}).
+				Set("Pointers", [2]*item{{SKU: "a", Quantity: 1}})
+
+			_ = shared.
+				Set("Items[0].Quantity", 2).
+				Set("Item.Quantity", 2).
+				Set("ByName[x].Quantity", 2).
+				Set("Pointers[0].Quantity", 2).
+				Build(t)
+
+			value := shared.Build(t)
+			require.Equal(t, []item{{SKU: "a", Quantity: 1}}, value.Items)
+			require.Equal(t, &item{SKU: "a", Quantity: 1}, value.Item)
+			require.Equal(t, map[string]item{"a": {SKU: "a", Quantity: 1}}, value.ByName)
+			require.Equal(t, &item{SKU: "a", Quantity: 1}, value.Pointers[0])
+		})
+
+		t.Run("does not change the value that the test gave to Set", func(t *testing.T) {
+			type references struct {
+				Items []item
+				Any   any
+			}
+			items := []item{{SKU: "a", Quantity: 1}}
+			listed := []int{1}
+
+			value := tdb.New[references]().Set("Items", items).Set[any]("Any", listed).Build(t)
+			value.Items[0].Quantity = 2
+			value.Any.([]int)[0] = 2
+
+			require.Equal(t, []item{{SKU: "a", Quantity: 1}}, items)
+			require.Equal(t, []int{1}, listed)
+		})
+
+		t.Run("sets an interface field to nil", func(t *testing.T) {
+			type holder struct {
+				Any any
+			}
+
+			value := tdb.New[holder]().
+				With(func(h *holder) { h.Any = "filled" }).
+				Set[any]("Any", nil).
+				Build(t)
+
+			require.Nil(t, value.Any)
+		})
+
+		t.Run("copies the keys of a map, so a later change to a key by the test does not reach the builder", func(t *testing.T) {
+			type holder struct {
+				Counts map[*item]int
+			}
+			key := &item{SKU: "a"}
+			builder := tdb.New[holder]().Set("Counts", map[*item]int{key: 1})
+
+			key.SKU = "changed"
+
+			for copied, count := range builder.Build(t).Counts {
+				require.Equal(t, item{SKU: "a"}, *copied)
+				require.Equal(t, 1, count)
+			}
+		})
+
+		t.Run("copies two slices that start at one address and have different lengths", func(t *testing.T) {
+			type window struct {
+				All  []int
+				Head []int
+			}
+			type holder struct {
+				Window window
+			}
+			numbers := []int{1, 2, 3}
+
+			value := tdb.New[holder]().Set("Window", window{All: numbers, Head: numbers[:1]}).Build(t)
+
+			require.Equal(t, window{All: []int{1, 2, 3}, Head: []int{1}}, value.Window)
+		})
+
+		t.Run("keeps its own copy of the value, so a later change by the test does not reach the builder", func(t *testing.T) {
+			type references struct {
+				Items []item
+			}
+			items := []item{{SKU: "a", Quantity: 1}}
+			builder := tdb.New[references]().Set("Items", items)
+
+			items[0].Quantity = 9
+
+			require.Equal(t, []item{{SKU: "a", Quantity: 1}}, builder.Build(t).Items)
+		})
+
+		t.Run("copies the fields of an unexported embedded struct", func(t *testing.T) {
+			type tags struct {
+				Labels []string
+			}
+			type tagged struct {
+				tags
+				Name string
+			}
+			type holder struct {
+				Tagged tagged
+			}
+			shared := tdb.New[holder]().Set("Tagged", tagged{tags: tags{Labels: []string{"a"}}})
+
+			_ = shared.Set("Tagged.Labels[0]", "b").Build(t)
+
+			require.Equal(t, []string{"a"}, shared.Build(t).Tagged.Labels)
+		})
+
+		t.Run("copies a pointer to a struct and a pointer to its first field as two pointers of their own types", func(t *testing.T) {
+			type pair struct {
+				Name string
+				Size int
+			}
+			type both struct {
+				Whole *pair
+				First *string
+			}
+			type holder struct {
+				Both both
+			}
+			original := &pair{Name: "a", Size: 1}
+
+			value := tdb.New[holder]().Set("Both", both{Whole: original, First: &original.Name}).Build(t)
+
+			require.Equal(t, &pair{Name: "a", Size: 1}, value.Both.Whole)
+			require.Equal(t, "a", *value.Both.First)
+		})
+
+		t.Run("copies a map or a slice that contains itself", func(t *testing.T) {
+			type links map[string]links
+			type holder struct {
+				Links links
+				Items []any
+			}
+			graph := links{}
+			graph["self"] = graph
+			list := []any{nil}
+			list[0] = list
+
+			value := tdb.New[holder]().Set("Links", graph).Set("Items", list).Build(t)
+
+			require.Equal(t, reflect.ValueOf(value.Links).Pointer(), reflect.ValueOf(value.Links["self"]).Pointer())
+			require.NotEqual(t, reflect.ValueOf(graph).Pointer(), reflect.ValueOf(value.Links).Pointer())
+			inner := value.Items[0].([]any)
+			require.Same(t, &value.Items[0], &inner[0])
+			require.NotSame(t, &list[0], &value.Items[0])
+		})
+
+		t.Run("copies a value that points to itself as a value that points to itself", func(t *testing.T) {
+			type ring struct {
+				Name string
+				Next *ring
+			}
+			type holder struct {
+				Ring *ring
+			}
+			original := &ring{Name: "first"}
+			original.Next = original
+
+			value := tdb.New[holder]().Set("Ring", original).Build(t)
+
+			require.NotSame(t, original, value.Ring)
+			require.Same(t, value.Ring, value.Ring.Next)
+			require.Equal(t, "first", value.Ring.Name)
+		})
+
+		for _, scenario := range []struct {
+			name    string
+			call    func()
+			message string
+		}{
+			{
+				name:    "panics at the call for a field that does not exist, with the list of fields",
+				call:    func() { tdb.New[user]().Set("Emial", "x") },
+				message: `testdatabuilder: path "Emial" on testdatabuilder_test.user: testdatabuilder_test.user has no exported field "Emial". Fields: Audit, CreatedBy, UpdatedAt, Name, Status, Age, Address, Balance`,
+			},
+			{
+				name:    "panics at the call for an unexported field",
+				call:    func() { tdb.New[user]().Set("note", "x") },
+				message: `testdatabuilder: path "note" on testdatabuilder_test.user: testdatabuilder_test.user has no exported field "note". Fields: Audit, CreatedBy, UpdatedAt, Name, Status, Age, Address, Balance`,
+			},
+			{
+				name:    "panics at the call for a value of the wrong type",
+				call:    func() { tdb.New[user]().Set("Age", "36") },
+				message: `testdatabuilder: Set("Age") on testdatabuilder_test.user: the field is int, but the value is string`,
+			},
+			{
+				name:    "panics at the call for a number that is too large for the field",
+				call:    func() { tdb.New[scalars]().Set("Int8", 300) },
+				message: `testdatabuilder: Set("Int8") on testdatabuilder_test.scalars: the value 300 does not fit in int8`,
+			},
+			{
+				name:    "panics at the call for a negative number for an unsigned field",
+				call:    func() { tdb.New[scalars]().Set("Uint", -1) },
+				message: `testdatabuilder: Set("Uint") on testdatabuilder_test.scalars: the value -1 does not fit in uint`,
+			},
+			{
+				name:    "panics at the call for an unsigned number above the maximum of a signed field",
+				call:    func() { tdb.New[scalars]().Set("Int8", uint(200)) },
+				message: `testdatabuilder: Set("Int8") on testdatabuilder_test.scalars: the value 200 does not fit in int8`,
+			},
+			{
+				name:    "panics at the call for a number with a fraction for an integer field",
+				call:    func() { tdb.New[scalars]().Set("Int", 2.5) },
+				message: `testdatabuilder: Set("Int") on testdatabuilder_test.scalars: the value 2.5 does not fit in int`,
+			},
+			{
+				name:    "panics at the call for a number for a string field",
+				call:    func() { tdb.New[user]().Set("Name", 5) },
+				message: `testdatabuilder: Set("Name") on testdatabuilder_test.user: the field is string, but the value is int`,
+			},
+			{
+				name:    "panics at the call for a bool for a number field",
+				call:    func() { tdb.New[user]().Set("Age", true) },
+				message: `testdatabuilder: Set("Age") on testdatabuilder_test.user: the field is int, but the value is bool`,
+			},
+			{
+				name:    "panics at the call for a struct of another type",
+				call:    func() { tdb.New[user]().Set("Address", region{Name: "x"}) },
+				message: `testdatabuilder: Set("Address") on testdatabuilder_test.user: the field is testdatabuilder_test.address, but the value is testdatabuilder_test.region`,
+			},
+			{
+				name:    "panics at the call for a number too large for an unsigned field",
+				call:    func() { tdb.New[scalars]().Set("Uint8", 256) },
+				message: `testdatabuilder: Set("Uint8") on testdatabuilder_test.scalars: the value 256 does not fit in uint8`,
+			},
+			{
+				name:    "panics at the call for an unsigned number above the maximum of int64",
+				call:    func() { tdb.New[scalars]().Set("Int64", uint64(math.MaxInt64)+1) },
+				message: `testdatabuilder: Set("Int64") on testdatabuilder_test.scalars: the value 9223372036854775808 does not fit in int64`,
+			},
+			{
+				name:    "panics at the call for a float below the minimum of int64",
+				call:    func() { tdb.New[scalars]().Set("Int64", -1e19) },
+				message: `testdatabuilder: Set("Int64") on testdatabuilder_test.scalars: the value -1e+19 does not fit in int64`,
+			},
+			{
+				name:    "panics at the call for a float one above the maximum of int64",
+				call:    func() { tdb.New[scalars]().Set("Int64", 9223372036854775808.0) },
+				message: `testdatabuilder: Set("Int64") on testdatabuilder_test.scalars: the value 9.223372036854776e+18 does not fit in int64`,
+			},
+			{
+				name:    "panics at the call for a float one above the maximum of uint64",
+				call:    func() { tdb.New[scalars]().Set("Uint64", 18446744073709551616.0) },
+				message: `testdatabuilder: Set("Uint64") on testdatabuilder_test.scalars: the value 1.8446744073709552e+19 does not fit in uint64`,
+			},
+			{
+				name:    "panics at the call for a float with a fraction for an unsigned field",
+				call:    func() { tdb.New[scalars]().Set("Uint", 2.5) },
+				message: `testdatabuilder: Set("Uint") on testdatabuilder_test.scalars: the value 2.5 does not fit in uint`,
+			},
+			{
+				name:    "panics at the call for a float too large for an unsigned field",
+				call:    func() { tdb.New[scalars]().Set("Uint8", 300.0) },
+				message: `testdatabuilder: Set("Uint8") on testdatabuilder_test.scalars: the value 300 does not fit in uint8`,
+			},
+			{
+				name:    "panics at the call for a negative float for an unsigned field",
+				call:    func() { tdb.New[scalars]().Set("Uint8", -1.0) },
+				message: `testdatabuilder: Set("Uint8") on testdatabuilder_test.scalars: the value -1 does not fit in uint8`,
+			},
+			{
+				name:    "panics at the call for a float above the maximum of an integer field",
+				call:    func() { tdb.New[scalars]().Set("Int16", 40000.0) },
+				message: `testdatabuilder: Set("Int16") on testdatabuilder_test.scalars: the value 40000 does not fit in int16`,
+			},
+			{
+				name:    "panics at the call for a float above the maximum of a float32 field",
+				call:    func() { tdb.New[scalars]().Set("Float32", 1e39) },
+				message: `testdatabuilder: Set("Float32") on testdatabuilder_test.scalars: the value 1e+39 does not fit in float32`,
+			},
+			{
+				name:    "panics at the call for a field behind an unexported embedded pointer",
+				call:    func() { tdb.New[locker]().Set("Code", "1234") },
+				message: `testdatabuilder: path "Code" on testdatabuilder_test.locker: "Code" goes through secret, an unexported embedded pointer that Build cannot set`,
+			},
+			{
+				name:    "panics at the call for a field behind an unexported embedded pointer two levels down",
+				call:    func() { tdb.New[safe]().Set("Code", "1234") },
+				message: `testdatabuilder: path "Code" on testdatabuilder_test.safe: "Code" goes through secret, an unexported embedded pointer that Build cannot set`,
+			},
+			{
+				name:    "panics at the call for an unsigned number above the maximum of an unsigned field",
+				call:    func() { tdb.New[scalars]().Set("Uint8", uint(256)) },
+				message: `testdatabuilder: Set("Uint8") on testdatabuilder_test.scalars: the value 256 does not fit in uint8`,
+			},
+			{
+				name:    "panics at the call for an index on a field that is not a slice, array or map",
+				call:    func() { tdb.New[user]().Set("Name[0]", "x") },
+				message: `testdatabuilder: path "Name[0]" on testdatabuilder_test.user: Name is a string, so it has no index`,
+			},
+			{
+				name:    "panics at the call for an index outside an array, with the length of the array",
+				call:    func() { tdb.New[containers]().Set("Pair[2].SKU", "x") },
+				message: `testdatabuilder: path "Pair[2].SKU" on testdatabuilder_test.containers: index 2 is outside Pair, which has 2 elements`,
+			},
+			{
+				name:    "panics at the call for a key of a map that does not have string keys",
+				call:    func() { tdb.New[containers]().Set("QuantitiesByID[1]", 5) },
+				message: `testdatabuilder: path "QuantitiesByID[1]" on testdatabuilder_test.containers: QuantitiesByID has keys of type int. A path can use only string keys`,
+			},
+			{
+				name:    "panics at the call for a field name after a value that is not a struct",
+				call:    func() { tdb.New[user]().Set("Name.First", "x") },
+				message: `testdatabuilder: path "Name.First" on testdatabuilder_test.user: Name is a string, so it has no field "First"`,
+			},
+			{
+				name:    "panics at the call for an empty path",
+				call:    func() { tdb.New[user]().Set("", "x") },
+				message: `testdatabuilder: path "" on testdatabuilder_test.user: the path is empty`,
+			},
+			{
+				name:    "panics at the call for a path with an empty field name",
+				call:    func() { tdb.New[user]().Set("Address..City", "x") },
+				message: `testdatabuilder: path "Address..City" on testdatabuilder_test.user: the path has an empty field name`,
+			},
+			{
+				name:    "panics at the call for an index with no closing bracket",
+				call:    func() { tdb.New[containers]().Set("Items[0", "x") },
+				message: `testdatabuilder: path "Items[0" on testdatabuilder_test.containers: "Items[0" has an index with no "]"`,
+			},
+			{
+				name:    "panics at the call for an empty index",
+				call:    func() { tdb.New[containers]().Set("Items[]", "x") },
+				message: `testdatabuilder: path "Items[]" on testdatabuilder_test.containers: "Items[]" has an empty index`,
+			},
+			{
+				name:    "panics at the call for text after an index",
+				call:    func() { tdb.New[containers]().Set("Items[0]SKU", "x") },
+				message: `testdatabuilder: path "Items[0]SKU" on testdatabuilder_test.containers: "Items[0]SKU" has text after an index`,
+			},
+			{
+				name:    "panics at the call for a negative index",
+				call:    func() { tdb.New[containers]().Set("Items[-1].SKU", "x") },
+				message: `testdatabuilder: path "Items[-1].SKU" on testdatabuilder_test.containers: index "-1" of Items is not a whole number of 0 or more`,
+			},
+			{
+				name:    "panics at the call for an index that is not a number",
+				call:    func() { tdb.New[containers]().Set("Items[first].SKU", "x") },
+				message: `testdatabuilder: path "Items[first].SKU" on testdatabuilder_test.containers: index "first" of Items is not a whole number of 0 or more`,
+			},
+		} {
+			t.Run(scenario.name, func(t *testing.T) {
+				require.PanicsWithValue(t, scenario.message, scenario.call)
+			})
+		}
+	})
+
+	t.Run("set func", func(t *testing.T) {
+		t.Run("sets the field to a value from the function, which gets a faker", func(t *testing.T) {
+			values := tdb.New[user]().
+				SetFunc("Name", func(f *gofakeit.Faker) string { return "user " + f.LoremIpsumWord() }).
+				BuildMany(t, 20)
+
+			names := map[string]bool{}
+			for _, value := range values {
+				require.True(t, strings.HasPrefix(value.Name, "user "))
+				names[value.Name] = true
+			}
+			require.Greater(t, len(names), 1)
+		})
+
+		t.Run("converts the value from the function as Set does", func(t *testing.T) {
+			value := tdb.New[scalars]().SetFunc("Int8", func(*gofakeit.Faker) int { return 100 }).Build(t)
+
+			require.Equal(t, int8(100), value.Int8)
+		})
+
+		t.Run("panics at the call when the field cannot take the type that the function returns", func(t *testing.T) {
+			require.PanicsWithValue(t,
+				`testdatabuilder: SetFunc("Age") on testdatabuilder_test.user: the field is int, but the value is string`,
+				func() { tdb.New[user]().SetFunc("Age", func(*gofakeit.Faker) string { return "36" }) })
+		})
+
+		t.Run("panics at the call for a path that does not name a field", func(t *testing.T) {
+			require.PanicsWithValue(t,
+				`testdatabuilder: path "Address.Town" on testdatabuilder_test.user: testdatabuilder_test.address has no exported field "Town". Fields: Street, City, Region`,
+				func() { tdb.New[user]().SetFunc("Address.Town", func(*gofakeit.Faker) string { return "x" }) })
+		})
+
+		t.Run("fails the test at Build when a number from the function does not fit", func(t *testing.T) {
+			recorder := &fatalRecorder{TB: t}
+
+			tdb.New[scalars]().SetFunc("Int8", func(*gofakeit.Faker) int { return 300 }).Build(recorder)
+
+			require.Equal(t,
+				`testdatabuilder: SetFunc("Int8") on testdatabuilder_test.scalars: the value 300 does not fit in int8`,
+				recorder.failure)
+		})
+	})
+
+	t.Run("set zero", func(t *testing.T) {
+		t.Run("sets a pointer, slice or map field to nil", func(t *testing.T) {
+			value := tdb.New[containers]().SetZero("Item").SetZero("Items").SetZero("ItemsBySKU").Build(t)
+
+			require.Nil(t, value.Item)
+			require.Nil(t, value.Items)
+			require.Nil(t, value.ItemsBySKU)
+		})
+
+		t.Run("sets a string, number, bool or struct field to its zero value", func(t *testing.T) {
+			value := tdb.New[user]().SetZero("Name").SetZero("Age").SetZero("Address").Build(t)
+			flagged := tdb.New[scalars]().Set("Bool", true).SetZero("Bool").Build(t)
+
+			require.Empty(t, value.Name)
+			require.Zero(t, value.Age)
+			require.Equal(t, address{}, value.Address)
+			require.False(t, flagged.Bool)
+		})
+
+		t.Run("panics at the call for a path that does not name a field", func(t *testing.T) {
+			require.PanicsWithValue(t,
+				`testdatabuilder: path "Emial" on testdatabuilder_test.user: testdatabuilder_test.user has no exported field "Emial". Fields: Audit, CreatedBy, UpdatedAt, Name, Status, Age, Address, Balance`,
+				func() { tdb.New[user]().SetZero("Emial") })
 		})
 	})
 }

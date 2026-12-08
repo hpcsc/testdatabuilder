@@ -252,41 +252,41 @@ which panics with the messages of the proposal. At `Build`, the path goes throug
 slices and missing map keys, and fills each value that it makes.
 
 **Acceptance Criteria:**
-- [ ] Every row of the proposal's field path "Syntax" table sets the field that it names. An index can
+- [x] Every row of the proposal's field path "Syntax" table sets the field that it names. An index can
       follow another index (for example a slice of slices, or a map of slices).
-- [ ] `Set` panics at the call, not at `Build`, for every row of the proposal's "What `Set` checks when a
+- [x] `Set` panics at the call, not at `Build`, for every row of the proposal's "What `Set` checks when a
       test calls it" table: with the message in the table for each row that gives one, with a message that
       gives the length of the array for an index outside an array, and with a message that gives the type
       of the key for a map whose keys are not of a string kind.
-- [ ] Every other path that does not name a field that `T` can reach panics at the call, with a message
+- [x] Every other path that does not name a field that `T` can reach panics at the call, with a message
       that starts `testdatabuilder: path "<path>" on <T>:`. This includes a path that does not parse
       (empty, an empty part, an unclosed or empty index, text after an index), an index on a slice or
       array that is not a whole number of 0 or more, and a field name after a value that is not a struct.
-- [ ] `Set` accepts the values in the proposal's "Which values `Set` accepts" list, and panics with the
+- [x] `Set` accepts the values in the proposal's "Which values `Set` accepts" list, and panics with the
       wrong-type message for every other value. Assignable values include a whole struct, the slice that
       `BuildMany` returns, and a typed nil pointer.
-- [ ] A number for a number field is accepted only when it fits exactly. A negative number for an unsigned
+- [x] A number for a number field is accepted only when it fits exactly. A negative number for an unsigned
       field, an unsigned number above the maximum of a signed field, and a number with a fraction for an
       integer field each panic with the does-not-fit message.
-- [ ] At `Build`, a nil pointer on the path gets a new filled value. This includes an embedded pointer
+- [x] At `Build`, a nil pointer on the path gets a new filled value. This includes an embedded pointer
       that a promoted field goes through.
-- [ ] At `Build`, a slice that is too short gets filled elements up to the index, and keeps the elements
+- [x] At `Build`, a slice that is too short gets filled elements up to the index, and keeps the elements
       it had.
-- [ ] At `Build`, a missing map key, also in a nil map, gets a filled element, and then the field in it is
+- [x] At `Build`, a missing map key, also in a nil map, gets a filled element, and then the field in it is
       set. An element that was already in the map keeps its other fields.
-- [ ] A path can go below the 2-level limit of a struct that contains itself.
-- [ ] The function given to `SetFunc` gets the faker that `Build` fills with. A value type that the field
+- [x] A path can go below the 2-level limit of a struct that contains itself.
+- [x] The function given to `SetFunc` gets the faker that `Build` fills with. A value type that the field
       cannot take panics at the call with a message that starts `testdatabuilder: SetFunc("<path>") on
       <T>:`. A number from the function that does not fit fails the test at `Build` with the
       does-not-fit message.
-- [ ] `SetZero` sets the zero value of the field at the path (nil, `""`, 0, `false`, or a zero struct). It
+- [x] `SetZero` sets the zero value of the field at the path (nil, `""`, 0, `false`, or a zero struct). It
       checks the path at the call as `Set` does.
-- [ ] `Set`, `SetFunc`, `SetZero` and `With` changes run in the order of the calls, so a later change of
+- [x] `Set`, `SetFunc`, `SetZero` and `With` changes run in the order of the calls, so a later change of
       the same field wins. The changes given to `Build` run last.
-- [ ] `Set`, `SetFunc` and `SetZero` return a new builder. The builder they were called on is unchanged.
-- [ ] `Set` and `SetFunc` are methods with their own type parameter, which Go infers at the call.
-- [ ] Every test file starts with `//go:build unit`.
-- [ ] `go test -tags=unit ./...` and `go vet ./...` pass.
+- [x] `Set`, `SetFunc` and `SetZero` return a new builder. The builder they were called on is unchanged.
+- [x] `Set` and `SetFunc` are methods with their own type parameter, which Go infers at the call.
+- [x] Every test file starts with `//go:build unit`.
+- [x] `go test -tags=unit ./...` and `go vet ./...` pass.
 
 **Affected Files/Modules:**
 - `path.go` — new: `fieldPath`, which parses a field path, checks it against a type, converts a value for

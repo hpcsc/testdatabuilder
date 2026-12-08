@@ -52,7 +52,7 @@
     },
     {
       "n": 3,
-      "done": false,
+      "done": true,
       "title": "Set, SetFunc and SetZero a field by its field path",
       "language": "Go",
       "testable": true,
