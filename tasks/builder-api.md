@@ -435,14 +435,14 @@ yet; the rules change only test data.
 and what the library needs from the project.
 
 **Acceptance Criteria:**
-- [ ] `README.md` shows every example under the proposal's "How a test uses the library" section, and
+- [x] `README.md` shows every example under the proposal's "How a test uses the library" section, and
       imports the library with the alias `tdb`.
-- [ ] Every example calls only names that the root package exports, with the signatures that
+- [x] Every example calls only names that the root package exports, with the signatures that
       `go doc -all .` shows.
-- [ ] `README.md` states that the library needs Go 1.27, so the `go.mod` of a project that uses it must say
+- [x] `README.md` states that the library needs Go 1.27, so the `go.mod` of a project that uses it must say
       `go 1.27` or later, and that `SetFunc` and `UseFunc` get a gofakeit v7 faker.
-- [ ] `README.md` gives the command that runs a failed test again with `TESTDATABUILDER_SEED`.
-- [ ] `go test -tags=unit ./...` and `go vet ./...` pass.
+- [x] `README.md` gives the command that runs a failed test again with `TESTDATABUILDER_SEED`.
+- [x] `go test -tags=unit ./...` and `go vet ./...` pass.
 
 **Affected Files/Modules:**
 - `README.md` — replaced

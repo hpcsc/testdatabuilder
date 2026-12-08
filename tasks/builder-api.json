@@ -117,7 +117,7 @@
     },
     {
       "n": 6,
-      "done": false,
+      "done": true,
       "title": "Write the README with the examples from the proposal",
       "language": "Markdown",
       "testable": false,
