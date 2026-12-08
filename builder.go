@@ -2,6 +2,7 @@ package testdatabuilder
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
@@ -11,11 +12,18 @@ import (
 )
 
 type Builder[T any] struct {
-	changes []func(fill.Walker, *T) error
+	changes     []func(fill.Walker, *T) error
+	typeRules   map[reflect.Type]func(*gofakeit.Faker) reflect.Value
+	minElements int
+	maxElements int
 }
 
 func New[T any]() *Builder[T] {
-	return &Builder[T]{}
+	return &Builder[T]{
+		typeRules:   map[reflect.Type]func(*gofakeit.Faker) reflect.Value{},
+		minElements: 1,
+		maxElements: 5,
+	}
 }
 
 func (b *Builder[T]) Set[V any](path string, value V) *Builder[T] {
@@ -66,20 +74,58 @@ func (b *Builder[T]) With(changes ...func(*T)) *Builder[T] {
 	return b.with(wrapped...)
 }
 
+func (b *Builder[T]) Use[V any](other *Builder[V]) *Builder[T] {
+	return b.withTypeRule(reflect.TypeFor[V](), func(faker *gofakeit.Faker) reflect.Value {
+		value, err := other.build(faker)
+		if err != nil {
+			panic(ruleFailure{err: err})
+		}
+		return reflect.ValueOf(&value).Elem()
+	})
+}
+
+func (b *Builder[T]) UseFunc[V any](generate func(f *gofakeit.Faker) V) *Builder[T] {
+	return b.withTypeRule(reflect.TypeFor[V](), func(faker *gofakeit.Faker) reflect.Value {
+		value := generate(faker)
+		return reflect.ValueOf(&value).Elem()
+	})
+}
+
+func (b *Builder[T]) OneOf[V any](values ...V) *Builder[T] {
+	if len(values) == 0 {
+		panic(fmt.Sprintf("testdatabuilder: OneOf[%s] on %s needs at least one value", reflect.TypeFor[V](), reflect.TypeFor[T]()))
+	}
+	choices := slices.Clone(values)
+	for i := range choices {
+		choice := reflect.ValueOf(&choices[i]).Elem()
+		choice.Set(b.copyOf(choice))
+	}
+	return b.withTypeRule(reflect.TypeFor[V](), func(faker *gofakeit.Faker) reflect.Value {
+		value := choices[faker.IntRange(0, len(choices)-1)]
+		return b.copyOf(reflect.ValueOf(&value).Elem())
+	})
+}
+
+func (b *Builder[T]) ElementCount(min, max int) *Builder[T] {
+	if min < 0 || max < min {
+		panic(fmt.Sprintf("testdatabuilder: ElementCount(%d, %d) on %s needs 0 <= min <= max", min, max, reflect.TypeFor[T]()))
+	}
+	changed := *b
+	changed.minElements, changed.maxElements = min, max
+	return &changed
+}
+
 func (b *Builder[T]) Build(t testing.TB, changes ...func(*T)) T {
 	t.Helper()
-	var value T
 	faker, err := testFakers.loadOrStart(t)
 	if err != nil {
 		t.Fatal(err)
-		return value
+		var zero T
+		return zero
 	}
-	walker := fill.Walker{Faker: faker, MinElements: 1, MaxElements: 5}
-	walker.Fill(reflect.ValueOf(&value).Elem())
-	for _, change := range b.changes {
-		if err := change(walker, &value); err != nil {
-			t.Fatal(err)
-		}
+	value, err := b.build(faker)
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, change := range changes {
 		change(&value)
@@ -96,8 +142,46 @@ func (b *Builder[T]) BuildMany(t testing.TB, n int, changes ...func(*T)) []T {
 	return values
 }
 
+func (b *Builder[T]) build(faker *gofakeit.Faker) (value T, err error) {
+	defer b.recoverRuleFailure(&err)
+	walker := fill.Walker{
+		Faker:       faker,
+		TypeRules:   b.typeRules,
+		MinElements: b.minElements,
+		MaxElements: b.maxElements,
+	}
+	walker.FillDefault(reflect.ValueOf(&value).Elem())
+	for _, change := range b.changes {
+		if err := change(walker, &value); err != nil {
+			return value, err
+		}
+	}
+	return value, nil
+}
+
+func (b *Builder[T]) recoverRuleFailure(err *error) {
+	recovered := recover()
+	if recovered == nil {
+		return
+	}
+	failure, isRuleFailure := recovered.(ruleFailure)
+	if !isRuleFailure {
+		panic(recovered)
+	}
+	*err = failure.err
+}
+
 func (b *Builder[T]) with(changes ...func(fill.Walker, *T) error) *Builder[T] {
-	return &Builder[T]{changes: append(slices.Clip(b.changes), changes...)}
+	changed := *b
+	changed.changes = append(slices.Clip(b.changes), changes...)
+	return &changed
+}
+
+func (b *Builder[T]) withTypeRule(ruleType reflect.Type, rule func(*gofakeit.Faker) reflect.Value) *Builder[T] {
+	changed := *b
+	changed.typeRules = maps.Clone(b.typeRules)
+	changed.typeRules[ruleType] = rule
+	return &changed
 }
 
 func (b *Builder[T]) checkPath(path string) fieldPath {
@@ -191,6 +275,10 @@ func (b *Builder[T]) copyFields(target, value reflect.Value, copies map[any]refl
 			b.copyFields(field, value.Field(i), copies)
 		}
 	}
+}
+
+type ruleFailure struct {
+	err error
 }
 
 func Build[T any](t testing.TB, changes ...func(*T)) T {

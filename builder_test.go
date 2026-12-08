@@ -168,6 +168,18 @@ type visitor struct {
 	Name string
 }
 
+type box struct {
+	Items []item
+}
+
+type shelf struct {
+	Boxes []box
+}
+
+type report struct {
+	Totals scalars
+}
+
 var seedLine = regexp.MustCompile(`^testdatabuilder: seed (\d+)\. Run again with TESTDATABUILDER_SEED=(\d+)$`)
 
 type testRecorder struct {
@@ -230,7 +242,10 @@ func buildEveryWayThatUsesTheFaker(t testing.TB) []containers {
 		Set("Item.Quantity", 3).
 		Set("Items[7].Quantity", 4).
 		Set("ItemsBySKU[new].Quantity", 5).
-		With(func(c *containers) { c.Grid[0][0] = 6 })
+		With(func(c *containers) { c.Grid[0][0] = 6 }).
+		Use(tdb.New[item]().SetFunc("SKU", func(f *gofakeit.Faker) string { return "sku " + f.Word() })).
+		UseFunc(func(f *gofakeit.Faker) *int { return new(f.IntRange(1, 9)) }).
+		OneOf(10, 20, 30, 40)
 	return append(builder.BuildMany(t, 2), tdb.Build[containers](t))
 }
 
@@ -546,6 +561,12 @@ func TestBuilder(t *testing.T) {
 			require.Equal(t, "Ada Lovelace", changed.Name)
 			require.NotEmpty(t, changed.Address.City)
 			require.NotEmpty(t, plain.Name)
+		})
+
+		t.Run("lets a panic in a change go through Build", func(t *testing.T) {
+			require.PanicsWithValue(t, "boom", func() {
+				tdb.New[user]().With(func(*user) { panic("boom") }).Build(t)
+			})
 		})
 	})
 
@@ -1401,6 +1422,262 @@ func TestBuilder(t *testing.T) {
 					}
 				})
 			}
+		})
+	})
+
+	t.Run("use", func(t *testing.T) {
+		t.Run("fills every value of the type of the other builder with the changes of that builder", func(t *testing.T) {
+			addresses := tdb.New[address]().Set("City", "Sydney")
+
+			value := tdb.New[user]().Use(addresses).Build(t)
+
+			require.Equal(t, "Sydney", value.Address.City)
+			require.NotEmpty(t, value.Address.Street)
+		})
+
+		t.Run("reaches values behind a pointer and in a slice, an array and a map", func(t *testing.T) {
+			value := tdb.New[containers]().Use(tdb.New[item]().Set("SKU", "ruled")).Build(t)
+
+			require.Equal(t, "ruled", value.Item.SKU)
+			require.Equal(t, "ruled", (*value.Deep).SKU)
+			require.Equal(t, "ruled", value.Pair[1].SKU)
+			for _, element := range append(value.Items, *value.Backlog...) {
+				require.Equal(t, "ruled", element.SKU)
+			}
+			for _, element := range value.ItemPointers {
+				require.Equal(t, "ruled", element.SKU)
+			}
+			for _, element := range value.ItemsBySKU {
+				require.Equal(t, "ruled", element.SKU)
+			}
+		})
+
+		t.Run("reaches the values that Build makes for a field path", func(t *testing.T) {
+			value := tdb.New[containers]().
+				Use(tdb.New[item]().Set("SKU", "ruled")).
+				SetZero("Item").
+				Set("Item.Quantity", 3).
+				SetZero("Items").
+				Set("Items[2].Quantity", 4).
+				Build(t)
+
+			require.Equal(t, item{SKU: "ruled", Quantity: 3}, *value.Item)
+			require.Equal(t, "ruled", value.Items[0].SKU)
+			require.Equal(t, item{SKU: "ruled", Quantity: 4}, value.Items[2])
+		})
+
+		t.Run("keeps the type rules and element count of the other builder", func(t *testing.T) {
+			boxes := tdb.New[box]().ElementCount(3, 3).Use(tdb.New[item]().Set("SKU", "boxed"))
+
+			value := tdb.New[shelf]().ElementCount(1, 1).Use(boxes).Build(t)
+
+			require.Len(t, value.Boxes, 1)
+			require.Len(t, value.Boxes[0].Items, 3)
+			require.Equal(t, "boxed", value.Boxes[0].Items[0].SKU)
+		})
+
+		t.Run("does not replace the value that Build returns", func(t *testing.T) {
+			value := tdb.New[chain]().Use(tdb.New[chain]().Set("Name", "inner")).Build(t)
+
+			require.NotEqual(t, "inner", value.Name)
+			require.Equal(t, "inner", value.Next.Name)
+		})
+
+		t.Run("fails the test when the other builder fails", func(t *testing.T) {
+			recorder := newTestRecorder(t)
+			totals := tdb.New[scalars]().SetFunc("Int8", func(*gofakeit.Faker) int { return 300 })
+
+			_ = tdb.New[report]().Use(totals).Build(recorder)
+
+			require.Equal(t,
+				`testdatabuilder: SetFunc("Int8") on testdatabuilder_test.scalars: the value 300 does not fit in int8`,
+				recorder.failure)
+		})
+
+		t.Run("applies a type rule added after a Set to the fill, and the Set still wins", func(t *testing.T) {
+			value := tdb.New[user]().
+				Set("Address.City", "Set city").
+				Use(tdb.New[address]().Set("Street", "Rule street")).
+				Build(t)
+
+			require.Equal(t, "Set city", value.Address.City)
+			require.Equal(t, "Rule street", value.Address.Street)
+		})
+
+		t.Run("lets a later type rule for the same type win, whichever method made each", func(t *testing.T) {
+			useThenFunc := tdb.New[user]().
+				Use(tdb.New[address]().Set("City", "use")).
+				UseFunc(func(*gofakeit.Faker) address { return address{City: "use func"} })
+			funcThenOneOf := tdb.New[user]().
+				UseFunc(func(*gofakeit.Faker) address { return address{City: "use func"} }).
+				OneOf(address{City: "one of"})
+			oneOfThenUse := tdb.New[user]().
+				OneOf(address{City: "one of"}).
+				Use(tdb.New[address]().Set("City", "use"))
+
+			require.Equal(t, "use func", useThenFunc.Build(t).Address.City)
+			require.Equal(t, "one of", funcThenOneOf.Build(t).Address.City)
+			require.Equal(t, "use", oneOfThenUse.Build(t).Address.City)
+		})
+
+		t.Run("leaves the builder it was called on unchanged, also for the other type rules and the element count", func(t *testing.T) {
+			original := tdb.New[containers]()
+
+			_ = original.Use(tdb.New[item]().Set("SKU", "ruled"))
+			_ = original.UseFunc(func(*gofakeit.Faker) string { return "use func" })
+			_ = original.OneOf(7000)
+			_ = original.ElementCount(0, 0)
+
+			value := original.Build(t)
+			require.NotEmpty(t, value.Items)
+			require.NotEqual(t, "ruled", value.Items[0].SKU)
+			require.NotEqual(t, "use func", value.Words[0])
+			require.NotEqual(t, 7000, value.Items[0].Quantity)
+		})
+	})
+
+	t.Run("use func", func(t *testing.T) {
+		t.Run("fills every value of the type, also of a struct with only unexported fields, from the function", func(t *testing.T) {
+			value := tdb.New[user]().UseFunc(func(*gofakeit.Faker) cents { return cents{amount: 4200} }).Build(t)
+
+			require.Equal(t, cents{amount: 4200}, value.Balance)
+		})
+
+		t.Run("fills values of the kinds whose default is nil", func(t *testing.T) {
+			value := tdb.New[containers]().
+				UseFunc(func(*gofakeit.Faker) any { return "anything" }).
+				UseFunc(func(*gofakeit.Faker) chan int { return make(chan int) }).
+				Build(t)
+
+			require.Equal(t, "anything", value.Any)
+			require.NotNil(t, value.Events)
+		})
+
+		t.Run("replaces the rule of a shared builder in a test and leaves the shared builder unchanged", func(t *testing.T) {
+			shared := tdb.New[user]().UseFunc(func(*gofakeit.Faker) address { return address{City: "shared"} })
+
+			changed := shared.UseFunc(func(*gofakeit.Faker) address { return address{City: "test"} })
+
+			require.Equal(t, "test", changed.Build(t).Address.City)
+			require.Equal(t, "shared", shared.Build(t).Address.City)
+		})
+	})
+
+	t.Run("one of", func(t *testing.T) {
+		t.Run("gives two builders made from one builder their own type rules", func(t *testing.T) {
+			shared := tdb.New[user]().UseFunc(func(*gofakeit.Faker) address { return address{City: "shared"} })
+
+			first := shared.OneOf(status("first rule"))
+			second := shared.OneOf(status("second rule"))
+
+			require.Equal(t, status("first rule"), first.Build(t).Status)
+			require.Equal(t, status("second rule"), second.Build(t).Status)
+			require.Equal(t, "shared", first.Build(t).Address.City)
+		})
+
+		t.Run("gives every value of the type one of the listed values, and each listed value occurs", func(t *testing.T) {
+			statuses := map[status]bool{}
+			for _, value := range tdb.New[user]().OneOf(status("active"), status("suspended")).BuildMany(t, 100) {
+				statuses[value.Status] = true
+			}
+
+			require.Equal(t, map[status]bool{"active": true, "suspended": true}, statuses)
+		})
+
+		t.Run("keeps its own copy of the listed values", func(t *testing.T) {
+			listed := []status{"active"}
+			words := []string{"listed"}
+			builder := tdb.New[containers]().OneOf(words)
+			statuses := tdb.New[user]().OneOf(listed...)
+
+			listed[0] = "changed"
+			words[0] = "changed"
+
+			require.Equal(t, status("active"), statuses.Build(t).Status)
+			require.Equal(t, []string{"listed"}, builder.Build(t).Words)
+		})
+
+		t.Run("lists nil as a value of an interface type", func(t *testing.T) {
+			value := tdb.New[containers]().
+				UseFunc(func(*gofakeit.Faker) any { return "filled" }).
+				OneOf[any](nil).
+				Build(t)
+
+			require.Nil(t, value.Any)
+		})
+
+		t.Run("applies to an unexported embedded struct, also to the structs it embeds", func(t *testing.T) {
+			type origin struct {
+				Source string
+			}
+			type marker struct {
+				Note string
+			}
+			type stamps struct {
+				origin
+				*marker
+				CreatedBy string
+			}
+			type order struct {
+				stamps
+				ID string
+			}
+
+			value := tdb.New[order]().OneOf(stamps{origin: origin{Source: "import"}, CreatedBy: "system"}).Build(t)
+
+			require.Equal(t, "import", value.Source)
+			require.Equal(t, "system", value.CreatedBy)
+			require.Nil(t, value.marker)
+			require.NotEmpty(t, value.ID)
+		})
+
+		t.Run("gives each value its own copy of a listed slice, map or pointer", func(t *testing.T) {
+			words := []string{"listed"}
+			values := tdb.New[containers]().OneOf(words).BuildMany(t, 2)
+
+			values[0].Words[0] = "changed"
+
+			require.Equal(t, []string{"listed"}, values[1].Words)
+			require.Equal(t, []string{"listed"}, words)
+		})
+
+		t.Run("panics at the call with no values", func(t *testing.T) {
+			require.PanicsWithValue(t,
+				`testdatabuilder: OneOf[testdatabuilder_test.status] on testdatabuilder_test.user needs at least one value`,
+				func() { tdb.New[user]().OneOf[status]() })
+		})
+	})
+
+	t.Run("element count", func(t *testing.T) {
+		t.Run("gives every slice and map from min to max elements, and both limits occur", func(t *testing.T) {
+			lengths := map[int]bool{}
+			for _, value := range tdb.New[containers]().ElementCount(0, 2).BuildMany(t, 200) {
+				for _, length := range []int{len(value.Items), len(value.Words), len(value.ItemsBySKU)} {
+					requireBetween(t, length, 0, 2)
+					lengths[length] = true
+				}
+			}
+
+			require.Equal(t, map[int]bool{0: true, 1: true, 2: true}, lengths)
+		})
+
+		t.Run("still makes a slice longer than max for an index in a field path", func(t *testing.T) {
+			value := tdb.New[containers]().ElementCount(1, 1).Set("Items[4].SKU", "fifth").Build(t)
+
+			require.Len(t, value.Items, 5)
+			require.Equal(t, "fifth", value.Items[4].SKU)
+		})
+
+		t.Run("panics at the call when min is above max", func(t *testing.T) {
+			require.PanicsWithValue(t,
+				`testdatabuilder: ElementCount(5, 1) on testdatabuilder_test.containers needs 0 <= min <= max`,
+				func() { tdb.New[containers]().ElementCount(5, 1) })
+		})
+
+		t.Run("panics at the call for a negative limit", func(t *testing.T) {
+			require.PanicsWithValue(t,
+				`testdatabuilder: ElementCount(-1, 2) on testdatabuilder_test.containers needs 0 <= min <= max`,
+				func() { tdb.New[containers]().ElementCount(-1, 2) })
 		})
 	})
 }

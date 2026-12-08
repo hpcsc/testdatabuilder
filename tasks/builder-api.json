@@ -94,7 +94,7 @@
     },
     {
       "n": 5,
-      "done": false,
+      "done": true,
       "title": "Add the type rules Use, UseFunc and OneOf, and ElementCount",
       "language": "Go",
       "testable": true,

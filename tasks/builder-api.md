@@ -375,34 +375,34 @@ changes how many elements the fill gives each slice and map. All four check thei
 and return a new builder.
 
 **Acceptance Criteria:**
-- [ ] With `Use(other)`, every value of the type of `other` that the fill makes comes from `other`, with
+- [x] With `Use(other)`, every value of the type of `other` that the fill makes comes from `other`, with
       the changes and type rules of `other`, and from the faker of the test.
-- [ ] With `UseFunc(generate)`, every value of the type that `generate` returns comes from `generate`,
+- [x] With `UseFunc(generate)`, every value of the type that `generate` returns comes from `generate`,
       which gets the faker of the test. The same seed gives the same values.
-- [ ] With `OneOf(values...)`, every value of that type is one of the values, and over repeated builds
+- [x] With `OneOf(values...)`, every value of that type is one of the values, and over repeated builds
       each listed value occurs. `OneOf()` with no values panics at the call.
-- [ ] A type rule reaches every value of its type that the fill makes, at any depth: a field, the value
+- [x] A type rule reaches every value of its type that the fill makes, at any depth: a field, the value
       behind a pointer, and an element of a slice, array or map. This includes the values that `Build`
       fills for a field path.
-- [ ] A type rule works for a type of any kind, also a struct that has only unexported fields and the
+- [x] A type rule works for a type of any kind, also a struct that has only unexported fields and the
       kinds whose default is nil.
-- [ ] A type rule for `T` applies to the values of type `T` inside `T`, not to the value that `Build`
+- [x] A type rule for `T` applies to the values of type `T` inside `T`, not to the value that `Build`
       returns.
-- [ ] A type rule applies wherever it is in the chain. A type rule added after a `Set` still applies to the
+- [x] A type rule applies wherever it is in the chain. A type rule added after a `Set` still applies to the
       fill, and the `Set` still wins over it.
-- [ ] A later type rule for the same type wins over an earlier one, whichever of `Use`, `UseFunc` and
+- [x] A later type rule for the same type wins over an earlier one, whichever of `Use`, `UseFunc` and
       `OneOf` made each. A type rule added in a test replaces the rule of a shared builder for that type,
       and the shared builder does not change.
-- [ ] With `ElementCount(min, max)`, every slice and map that the fill of this builder makes has from
+- [x] With `ElementCount(min, max)`, every slice and map that the fill of this builder makes has from
       `min` to `max` elements, and both limits occur. A builder given to `Use` keeps its own element
       count. An index in a field path still makes a slice longer than `max`.
-- [ ] `ElementCount` with `min` greater than `max`, or with a negative limit, panics at the call.
-- [ ] `Use`, `UseFunc`, `OneOf` and `ElementCount` return a new builder. The builder they were called on is
+- [x] `ElementCount` with `min` greater than `max`, or with a negative limit, panics at the call.
+- [x] `Use`, `UseFunc`, `OneOf` and `ElementCount` return a new builder. The builder they were called on is
       unchanged.
-- [ ] The root package exports exactly the 13 names of the proposal's API section, and `Use`, `UseFunc`
+- [x] The root package exports exactly the 13 names of the proposal's API section, and `Use`, `UseFunc`
       and `OneOf` are methods with their own type parameter.
-- [ ] Every test file starts with `//go:build unit`.
-- [ ] `go test -tags=unit ./...` and `go vet ./...` pass.
+- [x] Every test file starts with `//go:build unit`.
+- [x] `go test -tags=unit ./...` and `go vet ./...` pass.
 
 **Affected Files/Modules:**
 - `builder.go` — `Use`, `UseFunc`, `OneOf` and `ElementCount`, and the type rules and element count that a

@@ -17,6 +17,7 @@ var (
 
 type Walker struct {
 	Faker       *gofakeit.Faker
+	TypeRules   map[reflect.Type]func(*gofakeit.Faker) reflect.Value
 	MinElements int
 	MaxElements int
 }
@@ -25,7 +26,19 @@ func (w Walker) Fill(value reflect.Value) {
 	w.fill(value, map[reflect.Type]int{})
 }
 
+func (w Walker) FillDefault(value reflect.Value) {
+	w.fillDefault(value, map[reflect.Type]int{})
+}
+
 func (w Walker) fill(value reflect.Value, levels map[reflect.Type]int) {
+	if rule, found := w.TypeRules[value.Type()]; found {
+		value.Set(rule(w.Faker))
+		return
+	}
+	w.fillDefault(value, levels)
+}
+
+func (w Walker) fillDefault(value reflect.Value, levels map[reflect.Type]int) {
 	switch value.Type() {
 	case timeType:
 		value.Set(reflect.ValueOf(w.timeInLastYear()))
@@ -56,7 +69,7 @@ func (w Walker) fill(value reflect.Value, levels map[reflect.Type]int) {
 			case field.CanSet():
 				w.fill(field, levels)
 			case value.Type().Field(i).Anonymous && field.Kind() == reflect.Struct:
-				w.fill(field, levels)
+				w.fillEmbedded(field, levels)
 			}
 		}
 		levels[value.Type()]--
@@ -92,6 +105,27 @@ func (w Walker) fill(value reflect.Value, levels map[reflect.Type]int) {
 		levels[value.Type()]++
 		w.fillMap(value, levels)
 		levels[value.Type()]--
+	}
+}
+
+func (w Walker) fillEmbedded(value reflect.Value, levels map[reflect.Type]int) {
+	rule, found := w.TypeRules[value.Type()]
+	if !found {
+		w.fillDefault(value, levels)
+		return
+	}
+	w.setExportedFields(value, rule(w.Faker))
+}
+
+func (w Walker) setExportedFields(value, ruled reflect.Value) {
+	for i := range value.NumField() {
+		field := value.Field(i)
+		switch {
+		case field.CanSet():
+			field.Set(ruled.Field(i))
+		case value.Type().Field(i).Anonymous && field.Kind() == reflect.Struct:
+			w.setExportedFields(field, ruled.Field(i))
+		}
 	}
 }
 
