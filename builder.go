@@ -68,8 +68,13 @@ func (b *Builder[T]) With(changes ...func(*T)) *Builder[T] {
 
 func (b *Builder[T]) Build(t testing.TB, changes ...func(*T)) T {
 	t.Helper()
-	walker := fill.Walker{Faker: gofakeit.New(0), MinElements: 1, MaxElements: 5}
 	var value T
+	faker, err := testFakers.loadOrStart(t)
+	if err != nil {
+		t.Fatal(err)
+		return value
+	}
+	walker := fill.Walker{Faker: faker, MinElements: 1, MaxElements: 5}
 	walker.Fill(reflect.ValueOf(&value).Elem())
 	for _, change := range b.changes {
 		if err := change(walker, &value); err != nil {
@@ -83,6 +88,7 @@ func (b *Builder[T]) Build(t testing.TB, changes ...func(*T)) T {
 }
 
 func (b *Builder[T]) BuildMany(t testing.TB, n int, changes ...func(*T)) []T {
+	t.Helper()
 	values := make([]T, n)
 	for i := range values {
 		values[i] = b.Build(t, changes...)
@@ -188,5 +194,6 @@ func (b *Builder[T]) copyFields(target, value reflect.Value, copies map[any]refl
 }
 
 func Build[T any](t testing.TB, changes ...func(*T)) T {
+	t.Helper()
 	return New[T]().Build(t, changes...)
 }

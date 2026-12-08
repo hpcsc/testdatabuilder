@@ -325,23 +325,23 @@ test fails, it logs the seed with the command to run it again, and records the s
 that passes logs nothing.
 
 **Acceptance Criteria:**
-- [ ] Every `Build` and `BuildMany` in one test, also an inner `Build(t)` in the argument of a `Set`, and
+- [x] Every `Build` and `BuildMany` in one test, also an inner `Build(t)` in the argument of a `Set`, and
       every function given to `SetFunc`, uses the faker of that test.
-- [ ] Each subtest has its own seed.
-- [ ] When `TESTDATABUILDER_SEED` has a value, every test uses that seed. The same test code then builds
+- [x] Each subtest has its own seed.
+- [x] When `TESTDATABUILDER_SEED` has a value, every test uses that seed. The same test code then builds
       equal values each time it runs.
-- [ ] Running a test again with `TESTDATABUILDER_SEED` set to the seed that a failed run logged builds the
+- [x] Running a test again with `TESTDATABUILDER_SEED` set to the seed that a failed run logged builds the
       same values as the failed run.
-- [ ] A `TESTDATABUILDER_SEED` value that is not a whole number from 1 to the maximum `uint64` fails the
+- [x] A `TESTDATABUILDER_SEED` value that is not a whole number from 1 to the maximum `uint64` fails the
       test with a message that names `TESTDATABUILDER_SEED`.
-- [ ] When a test that called `Build` fails, its output has the line
+- [x] When a test that called `Build` fails, its output has the line
       `testdatabuilder: seed N. Run again with TESTDATABUILDER_SEED=N` one time, however many times the
       test called `Build`, and the test records the attribute `testdatabuilder.seed` with the value `N`.
-- [ ] A test that passes logs no seed and records no attribute.
-- [ ] Parallel tests that build from one shared package-level builder pass with
+- [x] A test that passes logs no seed and records no attribute.
+- [x] Parallel tests that build from one shared package-level builder pass with
       `go test -race -tags=unit ./...`.
-- [ ] Every test file starts with `//go:build unit`.
-- [ ] `go test -tags=unit ./...` and `go vet ./...` pass.
+- [x] Every test file starts with `//go:build unit`.
+- [x] `go test -tags=unit ./...` and `go vet ./...` pass.
 
 **Affected Files/Modules:**
 - `seed.go` — new: `seeds`, the faker of each test, the seed from `TESTDATABUILDER_SEED`, and the log and

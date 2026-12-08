@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -98,6 +99,7 @@ type containers struct {
 	Complex64      complex64
 	Complex128     complex128
 	Raw            unsafe.Pointer
+	CheckedAt      time.Time
 }
 
 type flags struct {
@@ -166,13 +168,70 @@ type visitor struct {
 	Name string
 }
 
-type fatalRecorder struct {
+var seedLine = regexp.MustCompile(`^testdatabuilder: seed (\d+)\. Run again with TESTDATABUILDER_SEED=(\d+)$`)
+
+type testRecorder struct {
 	testing.TB
-	failure string
+	name       string
+	failed     bool
+	failure    string
+	logs       []string
+	attributes map[string]string
+	cleanups   []func()
 }
 
-func (r *fatalRecorder) Fatal(args ...any) {
+func newTestRecorder(t *testing.T) *testRecorder {
+	return newTestRecorderWithName(t, t.Name())
+}
+
+func newTestRecorderWithName(t *testing.T, name string) *testRecorder {
+	recorder := &testRecorder{TB: t, name: name, attributes: map[string]string{}}
+	t.Cleanup(recorder.finish)
+	return recorder
+}
+
+func (r *testRecorder) Name() string {
+	return r.name
+}
+
+func (r *testRecorder) Fatal(args ...any) {
+	r.failed = true
 	r.failure = fmt.Sprint(args...)
+}
+
+func (r *testRecorder) Failed() bool {
+	return r.failed
+}
+
+func (r *testRecorder) Logf(format string, args ...any) {
+	r.logs = append(r.logs, fmt.Sprintf(format, args...))
+}
+
+func (r *testRecorder) Attr(key, value string) {
+	r.attributes[key] = value
+}
+
+func (r *testRecorder) Cleanup(cleanup func()) {
+	r.cleanups = append(r.cleanups, cleanup)
+}
+
+func (r *testRecorder) finish() {
+	for i := len(r.cleanups) - 1; i >= 0; i-- {
+		r.cleanups[i]()
+	}
+	r.cleanups = nil
+}
+
+func buildEveryWayThatUsesTheFaker(t testing.TB) []containers {
+	builder := tdb.New[containers]().
+		Set("Pair[0]", tdb.New[item]().Build(t)).
+		SetFunc("Words[0]", func(f *gofakeit.Faker) string { return f.LoremIpsumWord() }).
+		SetZero("Item").
+		Set("Item.Quantity", 3).
+		Set("Items[7].Quantity", 4).
+		Set("ItemsBySKU[new].Quantity", 5).
+		With(func(c *containers) { c.Grid[0][0] = 6 })
+	return append(builder.BuildMany(t, 2), tdb.Build[containers](t))
 }
 
 func TestBuilder(t *testing.T) {
@@ -1158,7 +1217,7 @@ func TestBuilder(t *testing.T) {
 		})
 
 		t.Run("fails the test at Build when a number from the function does not fit", func(t *testing.T) {
-			recorder := &fatalRecorder{TB: t}
+			recorder := newTestRecorder(t)
 
 			tdb.New[scalars]().SetFunc("Int8", func(*gofakeit.Faker) int { return 300 }).Build(recorder)
 
@@ -1191,6 +1250,157 @@ func TestBuilder(t *testing.T) {
 			require.PanicsWithValue(t,
 				`testdatabuilder: path "Emial" on testdatabuilder_test.user: testdatabuilder_test.user has no exported field "Emial". Fields: Audit, CreatedBy, UpdatedAt, Name, Status, Age, Address, Balance`,
 				func() { tdb.New[user]().SetZero("Emial") })
+		})
+	})
+
+	t.Run("seed", func(t *testing.T) {
+		t.Run("logs the seed one time and records it as an attribute when a test first builds a value", func(t *testing.T) {
+			t.Setenv("TESTDATABUILDER_SEED", "")
+			recorder := newTestRecorder(t)
+
+			_ = tdb.New[user]().Build(recorder)
+			_ = tdb.New[user]().BuildMany(recorder, 3)
+
+			require.Len(t, recorder.logs, 1)
+			match := seedLine.FindStringSubmatch(recorder.logs[0])
+			require.NotNil(t, match, recorder.logs[0])
+			require.Equal(t, match[1], match[2])
+			require.Equal(t, map[string]string{"testdatabuilder.seed": match[1]}, recorder.attributes)
+		})
+
+		t.Run("logs the seed also when a cleanup that the test added before the first Build fails the test", func(t *testing.T) {
+			recorder := newTestRecorder(t)
+			recorder.Cleanup(func() { recorder.failed = true })
+
+			_ = tdb.New[user]().Build(recorder)
+			recorder.finish()
+
+			require.True(t, recorder.failed)
+			require.Len(t, recorder.logs, 1)
+			require.Regexp(t, seedLine, recorder.logs[0])
+		})
+
+		t.Run("builds other values for one test name with another seed, and the same values again with the first seed", func(t *testing.T) {
+			buildWithSeed := func(seed string) user {
+				t.Setenv("TESTDATABUILDER_SEED", seed)
+				var value user
+				synctest.Test(t, func(t *testing.T) {
+					value = tdb.Build[user](newTestRecorderWithName(t, "TestCheckout"))
+				})
+				return value
+			}
+
+			first, second, again := buildWithSeed("1"), buildWithSeed("2"), buildWithSeed("1")
+
+			require.NotEqual(t, first, second)
+			require.Equal(t, first, again)
+		})
+
+		t.Run("builds the same values again with the seed that a failed test logged, later on the same day", func(t *testing.T) {
+			t.Setenv("TESTDATABUILDER_SEED", "")
+			var failedRun []containers
+			var loggedSeed string
+			synctest.Test(t, func(t *testing.T) {
+				recorder := newTestRecorderWithName(t, "TestCheckout")
+				failedRun = buildEveryWayThatUsesTheFaker(recorder)
+				recorder.failed = true
+				recorder.finish()
+				loggedSeed = seedLine.FindStringSubmatch(recorder.logs[0])[1]
+			})
+
+			t.Setenv("TESTDATABUILDER_SEED", loggedSeed)
+			synctest.Test(t, func(t *testing.T) {
+				time.Sleep(23 * time.Hour)
+
+				require.Equal(t, failedRun, buildEveryWayThatUsesTheFaker(newTestRecorderWithName(t, "TestCheckout")))
+			})
+		})
+
+		t.Run("builds the same values for a test and its subtest again with the one seed that the failed run logged", func(t *testing.T) {
+			t.Setenv("TESTDATABUILDER_SEED", "")
+			var failedParent, failedSubtest user
+			var parentLogs, subtestLogs []string
+			synctest.Test(t, func(t *testing.T) {
+				parent := newTestRecorderWithName(t, "TestCheckout")
+				subtest := newTestRecorderWithName(t, "TestCheckout/suspended_customer")
+				failedParent, failedSubtest = tdb.Build[user](parent), tdb.Build[user](subtest)
+				parent.failed, subtest.failed = true, true
+				subtest.finish()
+				parent.finish()
+				parentLogs, subtestLogs = parent.logs, subtest.logs
+			})
+			require.Equal(t, parentLogs, subtestLogs)
+
+			t.Setenv("TESTDATABUILDER_SEED", seedLine.FindStringSubmatch(parentLogs[0])[1])
+			synctest.Test(t, func(t *testing.T) {
+				parent := newTestRecorderWithName(t, "TestCheckout")
+				subtest := newTestRecorderWithName(t, "TestCheckout/suspended_customer")
+
+				require.Equal(t, failedParent, tdb.Build[user](parent))
+				require.Equal(t, failedSubtest, tdb.Build[user](subtest))
+			})
+		})
+
+		t.Run("uses the seed from TESTDATABUILDER_SEED, so a test with the same name builds the same values", func(t *testing.T) {
+			t.Setenv("TESTDATABUILDER_SEED", "18446744073709551615")
+			synctest.Test(t, func(t *testing.T) {
+				first := newTestRecorderWithName(t, "TestCheckout")
+				second := newTestRecorderWithName(t, "TestCheckout")
+
+				require.Equal(t, tdb.New[user]().Build(first), tdb.New[user]().Build(second))
+
+				first.failed = true
+				first.finish()
+				require.Equal(t, []string{"testdatabuilder: seed 18446744073709551615. Run again with TESTDATABUILDER_SEED=18446744073709551615"}, first.logs)
+			})
+		})
+
+		t.Run("continues one sequence of values for every Build in a test", func(t *testing.T) {
+			t.Setenv("TESTDATABUILDER_SEED", "8734512")
+			synctest.Test(t, func(t *testing.T) {
+				recorder := newTestRecorder(t)
+
+				require.NotEqual(t, tdb.New[user]().Build(recorder), tdb.New[user]().Build(recorder))
+			})
+		})
+
+		t.Run("gives each test its own values from the one seed of the run", func(t *testing.T) {
+			t.Setenv("TESTDATABUILDER_SEED", "")
+			first := newTestRecorderWithName(t, "TestCheckout")
+			second := newTestRecorderWithName(t, "TestRefund")
+
+			require.NotEqual(t, tdb.New[user]().Build(first), tdb.New[user]().Build(second))
+
+			first.failed, second.failed = true, true
+			first.finish()
+			second.finish()
+			require.Equal(t, first.logs, second.logs)
+		})
+
+		for _, text := range []string{"abc", "0", "-1", "18446744073709551616"} {
+			t.Run(fmt.Sprintf("fails the test when TESTDATABUILDER_SEED is %q", text), func(t *testing.T) {
+				t.Setenv("TESTDATABUILDER_SEED", text)
+				recorder := newTestRecorder(t)
+
+				_ = tdb.New[user]().Build(recorder)
+
+				require.Equal(t,
+					fmt.Sprintf(`testdatabuilder: TESTDATABUILDER_SEED must be a whole number from 1 to 18446744073709551615, not %q`, text),
+					recorder.failure)
+			})
+		}
+
+		t.Run("builds values from one shared builder in parallel tests", func(t *testing.T) {
+			shared := tdb.New[user]().Set("Name", "Ada Lovelace")
+
+			for i := range 8 {
+				t.Run(fmt.Sprintf("parallel test %d", i), func(t *testing.T) {
+					t.Parallel()
+					for _, value := range shared.BuildMany(t, 10) {
+						require.Equal(t, "Ada Lovelace", value.Name)
+					}
+				})
+			}
 		})
 	})
 }
