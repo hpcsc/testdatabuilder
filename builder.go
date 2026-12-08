@@ -23,7 +23,7 @@ func (b *Builder[T]) With(changes ...func(*T)) *Builder[T] {
 
 func (b *Builder[T]) Build(t testing.TB, changes ...func(*T)) T {
 	var value T
-	fill.Walker{Faker: gofakeit.New(0)}.Fill(reflect.ValueOf(&value).Elem())
+	fill.Walker{Faker: gofakeit.New(0), MinElements: 1, MaxElements: 5}.Fill(reflect.ValueOf(&value).Elem())
 	for _, change := range b.changes {
 		change(&value)
 	}

@@ -8,16 +8,24 @@ import (
 	"github.com/brianvoe/gofakeit/v7"
 )
 
+const maxLevels = 2
+
 var (
 	timeType     = reflect.TypeFor[time.Time]()
 	durationType = reflect.TypeFor[time.Duration]()
 )
 
 type Walker struct {
-	Faker *gofakeit.Faker
+	Faker       *gofakeit.Faker
+	MinElements int
+	MaxElements int
 }
 
 func (w Walker) Fill(value reflect.Value) {
+	w.fill(value, map[reflect.Type]int{})
+}
+
+func (w Walker) fill(value reflect.Value, levels map[reflect.Type]int) {
 	switch value.Type() {
 	case timeType:
 		value.Set(reflect.ValueOf(w.timeInLastYear()))
@@ -41,12 +49,83 @@ func (w Walker) Fill(value reflect.Value) {
 	case reflect.Float32, reflect.Float64:
 		value.SetFloat(math.Round(w.Faker.Float64Range(1, 1000)*100) / 100)
 	case reflect.Struct:
+		levels[value.Type()]++
 		for i := range value.NumField() {
-			if field := value.Field(i); field.CanSet() {
-				w.Fill(field)
+			field := value.Field(i)
+			switch {
+			case field.CanSet():
+				w.fill(field, levels)
+			case value.Type().Field(i).Anonymous && field.Kind() == reflect.Struct:
+				w.fill(field, levels)
 			}
 		}
+		levels[value.Type()]--
+	case reflect.Pointer:
+		if w.reachesLevelLimit(value.Type(), levels) {
+			return
+		}
+		levels[value.Type()]++
+		target := reflect.New(value.Type().Elem())
+		w.fill(target.Elem(), levels)
+		value.Set(target)
+		levels[value.Type()]--
+	case reflect.Slice:
+		if w.reachesLevelLimit(value.Type(), levels) {
+			return
+		}
+		levels[value.Type()]++
+		count := w.elementCount()
+		elements := reflect.MakeSlice(value.Type(), count, count)
+		for i := range count {
+			w.fill(elements.Index(i), levels)
+		}
+		value.Set(elements)
+		levels[value.Type()]--
+	case reflect.Array:
+		for i := range value.Len() {
+			w.fill(value.Index(i), levels)
+		}
+	case reflect.Map:
+		if w.reachesLevelLimit(value.Type(), levels) {
+			return
+		}
+		levels[value.Type()]++
+		w.fillMap(value, levels)
+		levels[value.Type()]--
 	}
+}
+
+func (w Walker) fillMap(value reflect.Value, levels map[reflect.Type]int) {
+	count := w.elementCount()
+	elements := reflect.MakeMapWithSize(value.Type(), count)
+	for tries := 0; elements.Len() < count && tries < 100*count; tries++ {
+		key := reflect.New(value.Type().Key()).Elem()
+		w.fill(key, levels)
+		element := reflect.New(value.Type().Elem()).Elem()
+		w.fill(element, levels)
+		elements.SetMapIndex(key, element)
+	}
+	value.Set(elements)
+}
+
+func (w Walker) reachesLevelLimit(container reflect.Type, levels map[reflect.Type]int) bool {
+	seen := map[reflect.Type]bool{}
+	for target := container; !seen[target]; target = target.Elem() {
+		if levels[target] >= maxLevels {
+			return true
+		}
+		seen[target] = true
+		switch target.Kind() {
+		case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func (w Walker) elementCount() int {
+	return w.Faker.IntRange(w.MinElements, w.MaxElements)
 }
 
 func (w Walker) timeInLastYear() time.Time {

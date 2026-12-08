@@ -32,7 +32,7 @@
     },
     {
       "n": 2,
-      "done": false,
+      "done": true,
       "title": "Fill pointers, slices, maps and arrays, and stop a struct that contains itself at 2 levels",
       "language": "Go",
       "testable": true,

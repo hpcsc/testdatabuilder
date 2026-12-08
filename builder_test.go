@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unsafe"
 
 	tdb "github.com/hpcsc/testdatabuilder"
 	"github.com/stretchr/testify/require"
@@ -64,6 +65,68 @@ type scalars struct {
 	Bool     bool
 	Time     time.Time
 	Duration time.Duration
+}
+
+type item struct {
+	SKU      string
+	Quantity int
+}
+
+type containers struct {
+	Item         *item
+	Count        *int
+	Items        []item
+	ItemPointers []*item
+	Words        []string
+	ItemsBySKU   map[string]item
+	CountsByName map[string][]int
+	Pair         [2]item
+	Grid         [2][3]int
+	Any          any
+	Callback     func()
+	Events       chan int
+	Complex64    complex64
+	Complex128   complex128
+	Raw          unsafe.Pointer
+}
+
+type flags struct {
+	NamesByFlag map[bool]string
+}
+
+type chain struct {
+	Name string
+	Next *chain
+}
+
+type tree struct {
+	Name     string
+	Children []tree
+}
+
+type graph struct {
+	Name  string
+	Links map[string]graph
+}
+
+type folder struct {
+	Name       string
+	Subfolders []*folder
+}
+
+type grid struct {
+	Name string
+	Rows [][2]grid
+}
+
+type person struct {
+	Name     string
+	Employer *company
+}
+
+type company struct {
+	Name  string
+	Owner *person
 }
 
 func TestBuilder(t *testing.T) {
@@ -157,6 +220,211 @@ func TestBuilder(t *testing.T) {
 			require.NotEmpty(t, value.Address.Region.Name)
 			require.NotEmpty(t, value.CreatedBy)
 			require.False(t, value.UpdatedAt.IsZero())
+		})
+
+		t.Run("fills a pointer field with a pointer to a filled value", func(t *testing.T) {
+			value := tdb.New[containers]().Build(t)
+
+			require.NotEmpty(t, value.Item.SKU)
+			requireBetween(t, value.Item.Quantity, 1, 1000)
+			requireBetween(t, *value.Count, 1, 1000)
+		})
+
+		t.Run("fills slice and map fields with 1 to 5 filled elements", func(t *testing.T) {
+			lengths := map[int]bool{}
+			for _, value := range tdb.New[containers]().BuildMany(t, 200) {
+				for _, length := range []int{len(value.Items), len(value.ItemPointers), len(value.Words),
+					len(value.ItemsBySKU), len(value.CountsByName)} {
+					requireBetween(t, length, 1, 5)
+					lengths[length] = true
+				}
+				for _, element := range value.Items {
+					require.NotEmpty(t, element.SKU)
+				}
+				for _, element := range value.ItemPointers {
+					require.NotEmpty(t, element.SKU)
+				}
+				for _, word := range value.Words {
+					require.NotEmpty(t, word)
+				}
+				for sku, element := range value.ItemsBySKU {
+					require.NotEmpty(t, sku)
+					require.NotEmpty(t, element.SKU)
+				}
+				for _, counts := range value.CountsByName {
+					requireBetween(t, len(counts), 1, 5)
+					requireBetween(t, counts[0], 1, 1000)
+				}
+			}
+
+			require.Equal(t, map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true}, lengths)
+		})
+
+		t.Run("gives a map as many elements as its key type has values when that is fewer", func(t *testing.T) {
+			twoElements := 0
+			for _, value := range tdb.New[flags]().BuildMany(t, 1000) {
+				requireBetween(t, len(value.NamesByFlag), 1, 2)
+				if len(value.NamesByFlag) == 2 {
+					twoElements++
+				}
+			}
+
+			require.Greater(t, twoElements, 700)
+		})
+
+		t.Run("fills every element of an array field", func(t *testing.T) {
+			value := tdb.New[containers]().Build(t)
+
+			require.NotEmpty(t, value.Pair[0].SKU)
+			require.NotEmpty(t, value.Pair[1].SKU)
+			for _, row := range value.Grid {
+				for _, cell := range row {
+					requireBetween(t, cell, 1, 1000)
+				}
+			}
+		})
+
+		t.Run("leaves interface, func and channel fields nil", func(t *testing.T) {
+			value := tdb.New[containers]().Build(t)
+
+			require.Nil(t, value.Any)
+			require.Nil(t, value.Callback)
+			require.Nil(t, value.Events)
+		})
+
+		t.Run("leaves complex and unsafe pointer fields zero", func(t *testing.T) {
+			value := tdb.New[containers]().Build(t)
+
+			require.Zero(t, value.Complex64)
+			require.Zero(t, value.Complex128)
+			require.Nil(t, value.Raw)
+		})
+
+		t.Run("fills a struct that contains itself through a pointer 2 levels deep", func(t *testing.T) {
+			value := tdb.New[chain]().Build(t)
+
+			require.NotEmpty(t, value.Next.Name)
+			require.Nil(t, value.Next.Next)
+		})
+
+		t.Run("fills a struct that contains itself through a slice 2 levels deep", func(t *testing.T) {
+			value := tdb.New[tree]().Build(t)
+
+			require.NotEmpty(t, value.Children)
+			for _, child := range value.Children {
+				require.NotEmpty(t, child.Name)
+				require.Nil(t, child.Children)
+			}
+		})
+
+		t.Run("fills a struct that contains itself through a map 2 levels deep", func(t *testing.T) {
+			value := tdb.New[graph]().Build(t)
+
+			require.NotEmpty(t, value.Links)
+			for _, link := range value.Links {
+				require.NotEmpty(t, link.Name)
+				require.Nil(t, link.Links)
+			}
+		})
+
+		t.Run("fills a struct that contains itself through a slice of pointers 2 levels deep", func(t *testing.T) {
+			value := tdb.New[folder]().Build(t)
+
+			require.NotEmpty(t, value.Subfolders)
+			for _, subfolder := range value.Subfolders {
+				require.NotEmpty(t, subfolder.Name)
+				require.Nil(t, subfolder.Subfolders)
+			}
+		})
+
+		t.Run("fills a struct that contains itself through a slice of arrays 2 levels deep", func(t *testing.T) {
+			value := tdb.New[grid]().Build(t)
+
+			require.NotEmpty(t, value.Rows)
+			for _, row := range value.Rows {
+				for _, cell := range row {
+					require.NotEmpty(t, cell.Name)
+					require.Nil(t, cell.Rows)
+				}
+			}
+		})
+
+		t.Run("fills a struct that contains itself through another struct 2 levels deep", func(t *testing.T) {
+			value := tdb.New[person]().Build(t)
+
+			require.NotEmpty(t, value.Employer.Owner.Name)
+			require.NotEmpty(t, value.Employer.Owner.Employer.Name)
+			require.Nil(t, value.Employer.Owner.Employer.Owner)
+		})
+
+		t.Run("fills a map, slice or pointer type that contains itself 2 levels deep", func(t *testing.T) {
+			type nestedMap map[string]nestedMap
+			type nestedList []nestedList
+			type nestedPointer *nestedPointer
+			type selfContainers struct {
+				Map     nestedMap
+				List    nestedList
+				Pointer nestedPointer
+			}
+
+			value := tdb.New[selfContainers]().Build(t)
+
+			require.NotEmpty(t, value.Map)
+			for _, inner := range value.Map {
+				require.NotEmpty(t, inner)
+				for _, innermost := range inner {
+					require.Nil(t, innermost)
+				}
+			}
+			require.NotEmpty(t, value.List)
+			for _, inner := range value.List {
+				require.NotEmpty(t, inner)
+				for _, innermost := range inner {
+					require.Nil(t, innermost)
+				}
+			}
+			require.NotNil(t, value.Pointer)
+			require.NotNil(t, *value.Pointer)
+			require.Nil(t, **value.Pointer)
+		})
+
+		t.Run("fills the exported fields of an unexported embedded struct, and leaves other unexported fields zero", func(t *testing.T) {
+			type identity struct {
+				ID string
+			}
+			type audit struct {
+				By string
+			}
+			type account struct {
+				identity
+				*audit
+				Name      string
+				checkedAt time.Time
+			}
+
+			value := tdb.New[account]().Build(t)
+
+			require.NotEmpty(t, value.ID)
+			require.NotEmpty(t, value.Name)
+			require.Nil(t, value.audit)
+			require.True(t, value.checkedAt.IsZero())
+		})
+
+		t.Run("fills every field when two fields have the same pointer, slice or map type", func(t *testing.T) {
+			type twins struct {
+				FirstItem   *item
+				SecondItem  *item
+				FirstItems  []item
+				SecondItems []item
+				FirstMap    map[string]item
+				SecondMap   map[string]item
+			}
+
+			value := tdb.New[twins]().Build(t)
+
+			require.NotNil(t, value.SecondItem)
+			require.NotEmpty(t, value.SecondItems)
+			require.NotEmpty(t, value.SecondMap)
 		})
 
 		t.Run("leaves unexported fields and structs with no exported fields zero", func(t *testing.T) {

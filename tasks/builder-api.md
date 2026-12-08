@@ -200,26 +200,26 @@ filled, and interface, func and channel fields are nil. A struct type that conta
 levels deep, and `Build` returns.
 
 **Acceptance Criteria:**
-- [ ] Every row of the proposal's "Default values" table holds for a field of that kind. It also holds
+- [x] Every row of the proposal's "Default values" table holds for a field of that kind. It also holds
       when the element of a pointer, slice, array or map is itself a pointer, slice, array, map or struct
       (for example a slice of pointers to structs, or a map of slices).
-- [ ] A pointer field is not nil, and the value it points to is filled.
-- [ ] A slice field and a map field have 1 to 5 elements, and every element is filled. Over repeated
+- [x] A pointer field is not nil, and the value it points to is filled.
+- [x] A slice field and a map field have 1 to 5 elements, and every element is filled. Over repeated
       builds, both 1 and 5 occur.
-- [ ] A map's keys get the default of the key type. A key that repeats does not lower the element count,
+- [x] A map's keys get the default of the key type. A key that repeats does not lower the element count,
       except for a key type with fewer distinct values than the count (such as `bool`). That map gets as
       many elements as its key type has values, and `Build` returns.
-- [ ] Every element of an array field is filled.
-- [ ] Interface, func and channel fields are nil.
-- [ ] Fields of a kind that the table does not name (`complex64`, `complex128`, `unsafe.Pointer`) stay
+- [x] Every element of an array field is filled.
+- [x] Interface, func and channel fields are nil.
+- [x] Fields of a kind that the table does not name (`complex64`, `complex128`, `unsafe.Pointer`) stay
       zero, and `Build` does not panic.
-- [ ] A struct type that contains itself, through a pointer, a slice or a map, is filled 2 levels deep:
+- [x] A struct type that contains itself, through a pointer, a slice or a map, is filled 2 levels deep:
       the value that `Build` returns and one nested value of the same type are filled, and in that nested
       value the pointer, slice or map that leads to a third value of the type is nil.
-- [ ] The same limit holds when a type contains itself through another struct type, and `Build` returns
+- [x] The same limit holds when a type contains itself through another struct type, and `Build` returns
       for every such type.
-- [ ] Every test file starts with `//go:build unit`.
-- [ ] `go test -tags=unit ./...` and `go vet ./...` pass.
+- [x] Every test file starts with `//go:build unit`.
+- [x] `go test -tags=unit ./...` and `go vet ./...` pass.
 
 **Affected Files/Modules:**
 - `internal/fill/walker.go` — the pointer, slice, map and array kinds, the element count of 1 to 5, and
